@@ -169,11 +169,12 @@ Universal Clipper utilizes full-pipeline AMD Radeon GPU hardware acceleration:
 ## 11. Interactive Local Visual Web Studio (`clipper.py ui`)
 
 Universal Clipper includes an interactive single-page web studio running on `http://localhost:8080`:
-- **Real-Time Video Scrubber**: Sub-100ms JPEG frame extraction directly via FFmpeg image pipes.
-- **Visual Bounding Box Cropper**: Interactive draggable and resizable canvas box calculating `--box x,y,w,h` live.
-- **Live 9:16 Mobile Canvas Simulator**: Previews ambient blur, card border, header pill, sticker, and subtitles before rendering.
-- **Instant Snapshot Previews**: Generates 3 snapshot preview frames in under 0.8 seconds using AMD AMF GPU.
-- **One-Click Render**: Background hardware-accelerated render with live polling status.
+- **Real-Time Video Scrubber & NLE Trimmer**: Sub-100ms JPEG frame extraction with `I`/`O` hotkeys for Mark In/Out, Space to play/pause, and `←`/`→` for 0.1s frame stepping.
+- **Single & Dual-Box Visual Cropper**: Interactive draggable canvas boxes for single card crops or dual Game + Facecam/Discord crops.
+- **Social Media Safe-Zone HUD**: Instant toggle overlay matching Instagram Reels and TikTok UI danger areas to prevent blocked captions.
+- **Direct Drag-to-Position on Phone**: Drag subtitles vertically to adjust margin and drag stickers to reposition anywhere on the canvas.
+- **Multi-Clip Batch Queue**: Stack clips from long VODs and trigger background sequential renders with AMD AMF GPU hardware acceleration or export `reels.json`.
+- **Instant Snapshot Previews & One-Click Render**: Sub-second previews and fast renders with AMD VCN hardware decoding and AMF encoding.
 
 
 

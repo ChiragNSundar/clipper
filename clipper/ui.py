@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """
-Interactive Visual Web Cropper for Universal Clipper
-Lightweight local single-page web app with real-time video scrubber,
-draggable crop bounding box (--box), 9:16 mobile canvas simulator,
-and one-click AMD AMF GPU accelerated rendering.
+Interactive Visual Web Cropper & Reel Studio for Universal Clipper
+Features:
+- Precision timeline scrubber with I/O range trimming, hotkeys, and frame stepping
+- Single-box and optional Dual-box cropping (Gameplay + Facecam/Discord)
+- Social Media Safe-Zone HUD overlay (Instagram Reels / TikTok / Shorts)
+- Interactive drag-to-position for subtitles and stickers directly on phone mockup
+- Multi-clip batch queue with one-click AMD AMF GPU batch rendering & reels.json export
 """
 
 import os
@@ -25,8 +28,9 @@ from .config import (
 from .engine import render_reel, probe_video
 from .layouts import auto_detect_discord_crop_from_video
 
-# In-memory storage for active render jobs
+# In-memory storage for active render and batch jobs
 RENDER_JOBS = {}
+BATCH_JOBS = {}
 CACHE_DIR = os.path.join(os.path.abspath(os.path.dirname(__file__)), "..", ".clipper_ui_cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
 PREVIEWS_DIR = os.path.join(CACHE_DIR, "previews")
@@ -186,6 +190,14 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 self.send_json({"status": "unknown"}, status=404)
             return
 
+        elif path == "/api/batch_status":
+            batch_id = query.get("id", [""])[0]
+            if batch_id in BATCH_JOBS:
+                self.send_json(BATCH_JOBS[batch_id])
+            else:
+                self.send_json({"status": "unknown"}, status=404)
+            return
+
         else:
             self.send_response(404)
             self.end_headers()
@@ -204,6 +216,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
             self.handle_preview(payload)
         elif path == "/api/render":
             self.handle_render(payload)
+        elif path == "/api/batch_render":
+            self.handle_batch_render(payload)
         else:
             self.send_response(404)
             self.end_headers()
@@ -215,13 +229,16 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
             return
 
         layout = payload.get("layout", "ambient_card")
-        box = payload.get("box", None)  # [x, y, w, h]
+        box = payload.get("box", None)
         content_box = tuple(box) if box and len(box) == 4 else None
+        main_crop = payload.get("main_crop", "640:480:320:160")
+        sec_crop = payload.get("sec_crop", "230:250:0:15")
         top_header = payload.get("top_header", None)
         banner_color = payload.get("banner_color", None)
         if banner_color and isinstance(banner_color, str):
-            from ..clipper import parse_color
-            banner_color = parse_color(banner_color)
+            clean = banner_color.strip().lstrip("#")
+            if len(clean) == 6:
+                banner_color = (int(clean[0:2], 16), int(clean[2:4], 16), int(clean[4:6], 16), 255)
 
         sticker = payload.get("sticker", None)
         sticker_time = payload.get("sticker_time", None)
@@ -230,6 +247,7 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
 
         c_start = float(payload.get("start_time", 0.0))
         c_dur = float(payload.get("duration", 30.0))
+        sticker_pos_y = int(payload.get("sticker_pos_y", 160))
 
         job_prefix = f"prev_{int(time.time()*1000)}"
         out_base = os.path.join(PREVIEWS_DIR, f"{job_prefix}.mp4")
@@ -240,12 +258,15 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 output_video=out_base,
                 layout=layout,
                 content_box=content_box,
+                main_crop=main_crop,
+                sec_crop=sec_crop,
                 start_time=c_start,
                 duration=c_dur,
                 top_header=top_header,
                 banner_color=banner_color,
                 sticker_path=sticker,
                 sticker_time=sticker_time,
+                sticker_pos_y=sticker_pos_y,
                 prefer_gpu=True,
                 preview_mode=True
             )
@@ -278,11 +299,14 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 layout = payload.get("layout", "ambient_card")
                 box = payload.get("box", None)
                 content_box = tuple(box) if box and len(box) == 4 else None
+                main_crop = payload.get("main_crop", "640:480:320:160")
+                sec_crop = payload.get("sec_crop", "230:250:0:15")
                 top_header = payload.get("top_header", None)
                 banner_color = payload.get("banner_color", None)
                 if banner_color and isinstance(banner_color, str):
-                    from ..clipper import parse_color
-                    banner_color = parse_color(banner_color)
+                    clean = banner_color.strip().lstrip("#")
+                    if len(clean) == 6:
+                        banner_color = (int(clean[0:2], 16), int(clean[2:4], 16), int(clean[4:6], 16), 255)
 
                 sticker = payload.get("sticker", None)
                 sticker_time = payload.get("sticker_time", None)
@@ -291,6 +315,7 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
 
                 c_start = float(payload.get("start_time", 0.0))
                 c_dur = float(payload.get("duration", 30.0))
+                sticker_pos_y = int(payload.get("sticker_pos_y", 160))
 
                 sfx_cues = []
                 sfx_raw = payload.get("sfx", None)
@@ -303,12 +328,15 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                     output_video=out_path,
                     layout=layout,
                     content_box=content_box,
+                    main_crop=main_crop,
+                    sec_crop=sec_crop,
                     start_time=c_start,
                     duration=c_dur,
                     top_header=top_header,
                     banner_color=banner_color,
                     sticker_path=sticker,
                     sticker_time=sticker_time,
+                    sticker_pos_y=sticker_pos_y,
                     sfx_cues=sfx_cues if sfx_cues else None,
                     prefer_gpu=True
                 )
@@ -328,6 +356,79 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
         thread.start()
 
         self.send_json({"status": "started", "job_id": job_id})
+
+    def handle_batch_render(self, payload):
+        reels = payload.get("reels", [])
+        if not reels:
+            self.send_json({"error": "No reels in batch queue"}, status=400)
+            return
+
+        batch_id = str(uuid.uuid4())[:8]
+        BATCH_JOBS[batch_id] = {
+            "status": "rendering",
+            "batch_id": batch_id,
+            "total_count": len(reels),
+            "current_idx": 0,
+            "completed": [],
+            "errors": [],
+            "start_time": time.time()
+        }
+
+        def batch_worker():
+            for idx, r in enumerate(reels):
+                BATCH_JOBS[batch_id]["current_idx"] = idx + 1
+                BATCH_JOBS[batch_id]["current_title"] = r.get("title", f"Reel {idx+1}")
+                out_name = f"batch_{batch_id}_{idx+1}.mp4"
+                out_path = os.path.join(RENDERS_DIR, out_name)
+
+                try:
+                    box = r.get("box", None)
+                    content_box = tuple(box) if box and len(box) == 4 else None
+                    b_color = r.get("banner_color", None)
+                    if b_color and isinstance(b_color, str):
+                        clean = b_color.strip().lstrip("#")
+                        if len(clean) == 6:
+                            b_color = (int(clean[0:2], 16), int(clean[2:4], 16), int(clean[4:6], 16), 255)
+
+                    s_time = r.get("sticker_time", None)
+                    if s_time and isinstance(s_time, list) and len(s_time) == 2:
+                        s_time = (float(s_time[0]), float(s_time[1]))
+
+                    render_reel(
+                        input_video=r["video"],
+                        output_video=out_path,
+                        layout=r.get("layout", "ambient_card"),
+                        content_box=content_box,
+                        main_crop=r.get("main_crop", "640:480:320:160"),
+                        sec_crop=r.get("sec_crop", "230:250:0:15"),
+                        start_time=float(r.get("start_time", 0.0)),
+                        duration=float(r.get("duration", 30.0)),
+                        top_header=r.get("top_header", None),
+                        banner_color=b_color,
+                        sticker_path=r.get("sticker", None),
+                        sticker_time=s_time,
+                        sticker_pos_y=int(r.get("sticker_pos_y", 160)),
+                        prefer_gpu=True
+                    )
+                    BATCH_JOBS[batch_id]["completed"].append({
+                        "title": r.get("title", f"Reel {idx+1}"),
+                        "file": out_name,
+                        "url": f"/renders/{out_name}",
+                        "size_mb": round(os.path.getsize(out_path) / (1024*1024), 2)
+                    })
+                except Exception as e:
+                    BATCH_JOBS[batch_id]["errors"].append({
+                        "title": r.get("title", f"Reel {idx+1}"),
+                        "error": str(e)
+                    })
+
+            BATCH_JOBS[batch_id]["status"] = "done"
+            BATCH_JOBS[batch_id]["elapsed"] = round(time.time() - BATCH_JOBS[batch_id]["start_time"], 1)
+
+        thread = threading.Thread(target=batch_worker, daemon=True)
+        thread.start()
+
+        self.send_json({"status": "started", "batch_id": batch_id})
 
     def serve_file(self, filepath, content_type):
         size = os.path.getsize(filepath)
@@ -361,7 +462,9 @@ def get_ui_html() -> str:
             --primary-glow: rgba(245, 120, 20, 0.25);
             --accent: #6366f1;
             --accent-glow: rgba(99, 102, 241, 0.25);
+            --discord: #5865f2;
             --success: #10b981;
+            --danger: #ef4444;
             --text-main: #f3f4f6;
             --text-muted: #9ca3af;
             --radius-md: 10px;
@@ -379,7 +482,7 @@ def get_ui_html() -> str:
         }
         /* Top Navigation Header */
         header {
-            background: rgba(20, 22, 27, 0.85);
+            background: rgba(20, 22, 27, 0.9);
             backdrop-filter: blur(12px);
             border-bottom: 1px solid var(--border);
             padding: 12px 24px;
@@ -407,6 +510,11 @@ def get_ui_html() -> str:
             font-weight: 800;
             text-transform: uppercase;
         }
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
         .gpu-badge {
             display: flex;
             align-items: center;
@@ -429,18 +537,18 @@ def get_ui_html() -> str:
         }
         @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(0.85); } }
 
-        /* Main Workspace Layout */
+        /* Workspace Grid */
         .workspace {
             display: grid;
             grid-template-columns: 1.15fr 0.85fr;
-            gap: 24px;
-            padding: 24px;
-            max-width: 1700px;
+            gap: 20px;
+            padding: 20px;
+            max-width: 1750px;
             margin: 0 auto;
             width: 100%;
             flex: 1;
         }
-        @media (max-width: 1200px) {
+        @media (max-width: 1280px) {
             .workspace { grid-template-columns: 1fr; }
         }
 
@@ -448,10 +556,10 @@ def get_ui_html() -> str:
             background: var(--bg-surface);
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
-            padding: 20px;
+            padding: 18px;
             display: flex;
             flex-direction: column;
-            gap: 18px;
+            gap: 16px;
         }
         .panel-header {
             display: flex;
@@ -475,7 +583,7 @@ def get_ui_html() -> str:
             gap: 6px;
         }
         .input-label {
-            font-size: 0.82rem;
+            font-size: 0.8rem;
             font-weight: 600;
             color: var(--text-muted);
             text-transform: uppercase;
@@ -483,17 +591,17 @@ def get_ui_html() -> str:
         }
         .row-flex {
             display: flex;
-            gap: 12px;
+            gap: 10px;
             align-items: center;
         }
         input[type="text"], input[type="number"], select {
             background: var(--bg-card);
             border: 1px solid var(--border);
             color: var(--text-main);
-            padding: 10px 14px;
+            padding: 9px 12px;
             border-radius: var(--radius-md);
             font-family: inherit;
-            font-size: 0.9rem;
+            font-size: 0.88rem;
             outline: none;
             transition: all 0.2s;
             width: 100%;
@@ -506,10 +614,10 @@ def get_ui_html() -> str:
             background: var(--bg-card);
             border: 1px solid var(--border);
             color: var(--text-main);
-            padding: 10px 18px;
+            padding: 9px 16px;
             border-radius: var(--radius-md);
             font-weight: 600;
-            font-size: 0.9rem;
+            font-size: 0.88rem;
             cursor: pointer;
             display: inline-flex;
             align-items: center;
@@ -541,8 +649,58 @@ def get_ui_html() -> str:
             transform: translateY(-1px);
             box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
         }
+        .btn-sm {
+            padding: 5px 10px;
+            font-size: 0.8rem;
+            border-radius: 6px;
+        }
 
-        /* Visual Cropper Canvas */
+        /* Dual-Box Switcher */
+        .box-mode-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--bg-card);
+            padding: 6px 12px;
+            border-radius: var(--radius-md);
+            border: 1px solid var(--border);
+        }
+        .mode-toggle-group {
+            display: flex;
+            gap: 6px;
+        }
+        .mode-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-muted);
+            padding: 5px 12px;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .mode-btn.active {
+            background: #2b2e3a;
+            color: #fff;
+            border-color: #3e4453;
+        }
+        .dual-tabs {
+            display: none;
+            gap: 8px;
+        }
+        .dual-tab {
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            cursor: pointer;
+            border: 1px solid transparent;
+        }
+        .dual-tab.tab-box1 { background: rgba(245, 120, 20, 0.15); color: #f57814; border-color: #f57814; }
+        .dual-tab.tab-box2 { background: rgba(88, 101, 242, 0.15); color: #818cf8; border-color: #5865f2; }
+        .dual-tab.active-tab { filter: brightness(1.3); box-shadow: 0 0 10px currentColor; }
+
+        /* Visual Cropper Canvas Container */
         .crop-container {
             position: relative;
             width: 100%;
@@ -559,16 +717,28 @@ def get_ui_html() -> str:
         }
         #sourceCanvas {
             max-width: 100%;
-            max-height: 520px;
+            max-height: 500px;
             display: block;
             margin: 0 auto;
         }
+
+        /* Crop Bounding Boxes */
         .crop-box {
             position: absolute;
-            border: 2px solid #f57814;
-            box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.65), 0 0 15px rgba(245, 120, 20, 0.5);
             cursor: move;
             display: none;
+        }
+        .crop-box-1 {
+            border: 2px solid #f57814;
+            box-shadow: 0 0 15px rgba(245, 120, 20, 0.4);
+        }
+        .crop-box-2 {
+            border: 2px dashed #5865f2;
+            box-shadow: 0 0 15px rgba(88, 101, 242, 0.4);
+            display: none;
+        }
+        .crop-box-2.active-edit {
+            border-style: solid;
         }
         .crop-handle {
             position: absolute;
@@ -578,87 +748,97 @@ def get_ui_html() -> str:
             border: 2px solid #f57814;
             border-radius: 2px;
         }
+        .crop-box-2 .crop-handle {
+            border-color: #5865f2;
+        }
         .handle-nw { top: -6px; left: -6px; cursor: nw-resize; }
         .handle-ne { top: -6px; right: -6px; cursor: ne-resize; }
         .handle-sw { bottom: -6px; left: -6px; cursor: sw-resize; }
         .handle-se { bottom: -6px; right: -6px; cursor: se-resize; }
 
-        /* Timeline Scrubber */
+        /* Precision Timeline Scrubber */
         .scrubber-wrap {
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 10px;
             background: var(--bg-card);
-            padding: 12px 16px;
+            padding: 14px 16px;
             border-radius: var(--radius-md);
             border: 1px solid var(--border);
         }
         .scrub-track {
             position: relative;
             width: 100%;
-            height: 8px;
-            background: #2b2e38;
-            border-radius: 4px;
+            height: 12px;
+            background: #252833;
+            border-radius: 6px;
             cursor: pointer;
         }
-        .scrub-progress {
+        /* Highlighted In/Out Cut Range Band */
+        .scrub-cut-range {
+            position: absolute;
+            top: 0;
             height: 100%;
-            background: var(--primary);
-            border-radius: 4px;
-            width: 0%;
+            background: rgba(245, 120, 20, 0.35);
+            border-left: 2px solid #f57814;
+            border-right: 2px solid #f57814;
+            border-radius: 2px;
+            pointer-events: none;
         }
-        .scrub-thumb {
+        .scrub-playhead {
             position: absolute;
             top: -4px;
             left: 0%;
-            width: 16px;
-            height: 16px;
+            width: 20px;
+            height: 20px;
             background: #fff;
+            border: 2px solid var(--primary);
             border-radius: 50%;
             transform: translateX(-50%);
-            box-shadow: 0 0 8px rgba(0,0,0,0.6);
+            box-shadow: 0 0 10px rgba(0,0,0,0.8);
             cursor: grab;
-        }
-        .preset-pills {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-        .pill {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            padding: 6px 12px;
-            border-radius: 20px;
-            font-size: 0.78rem;
-            font-weight: 600;
-            color: var(--text-muted);
-            cursor: pointer;
-            transition: all 0.15s;
-        }
-        .pill:hover, .pill.active {
-            background: var(--primary);
-            color: white;
-            border-color: var(--primary);
+            z-index: 10;
         }
 
-        /* 9:16 Mobile Simulator Preview */
-        .preview-pane {
+        .timeline-controls-bar {
             display: flex;
-            flex-direction: column;
             align-items: center;
-            gap: 16px;
+            justify-content: space-between;
+            font-size: 0.84rem;
         }
+        .hotkey-pill {
+            background: #2b2e3a;
+            border: 1px solid #3e4453;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            color: #f57814;
+            font-weight: 700;
+        }
+        .cut-duration-pill {
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 700;
+            color: #38bdf8;
+            background: rgba(56, 189, 248, 0.12);
+            padding: 4px 10px;
+            border-radius: 6px;
+            border: 1px solid rgba(56, 189, 248, 0.25);
+        }
+
+        /* 9:16 Mobile Canvas Simulator */
         .phone-mockup {
-            width: 270px;
-            height: 480px;
+            width: 260px;
+            height: 462px;
             background: #000;
-            border-radius: 28px;
-            border: 5px solid #2d313d;
-            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.7);
+            border-radius: 32px;
+            border: 6px solid #2d313d;
+            box-shadow: 0 14px 40px rgba(0, 0, 0, 0.7);
             position: relative;
             overflow: hidden;
             display: flex;
             flex-direction: column;
+            user-select: none;
         }
         .phone-bg {
             position: absolute;
@@ -675,7 +855,7 @@ def get_ui_html() -> str:
             background: #f57814;
             color: #fff;
             font-weight: 800;
-            font-size: 0.75rem;
+            font-size: 0.72rem;
             padding: 4px 12px;
             border-radius: 12px;
             border: 2px solid #fff;
@@ -690,8 +870,8 @@ def get_ui_html() -> str:
             position: relative;
             z-index: 5;
             width: 90%;
-            height: 180px;
-            margin: 12px auto;
+            height: 175px;
+            margin: 10px auto;
             background: #111;
             border-radius: 12px;
             border: 2px solid rgba(255, 255, 255, 0.9);
@@ -700,34 +880,156 @@ def get_ui_html() -> str:
             background-size: cover;
             background-position: center;
         }
+        .phone-card-sec {
+            position: relative;
+            z-index: 6;
+            width: 48%;
+            height: 95px;
+            margin: -6px auto 0 auto;
+            background: #18191c;
+            border-radius: 10px;
+            border: 2px solid #5865f2;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.8);
+            overflow: hidden;
+            background-size: cover;
+            background-position: center;
+            display: none;
+        }
         .phone-sticker {
             position: absolute;
             z-index: 15;
             top: 48px;
             left: 50%;
             transform: translateX(-50%);
-            width: 72px;
-            height: 72px;
+            width: 68px;
+            height: 68px;
             border-radius: 16px;
             border: 2px solid white;
             box-shadow: 0 6px 16px rgba(0,0,0,0.6);
             display: none;
             object-fit: cover;
+            cursor: move;
         }
         .phone-subs {
-            position: relative;
-            z-index: 10;
-            margin-top: auto;
-            margin-bottom: 24px;
+            position: absolute;
+            z-index: 20;
+            bottom: 60px;
+            left: 0;
+            right: 0;
             text-align: center;
             font-family: Impact, sans-serif;
-            font-size: 1.1rem;
+            font-size: 1.05rem;
             color: #fff;
             text-shadow: 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000;
             padding: 0 10px;
+            cursor: ns-resize;
+        }
+        .phone-subs:hover::after {
+            content: " [↕ Drag Margin]";
+            font-size: 0.65rem;
+            font-family: sans-serif;
+            color: #38bdf8;
+            text-shadow: none;
         }
 
-        /* Snapshot Frame Gallery */
+        /* Social Media Safe-Zone HUD Overlay */
+        .safe-zone-overlay {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 30;
+            display: none;
+        }
+        .safe-zone-top {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 38px;
+            background: rgba(239, 68, 68, 0.22);
+            border-bottom: 1px dashed #ef4444;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.62rem;
+            color: #fca5a5;
+            font-weight: 700;
+        }
+        .safe-zone-right {
+            position: absolute;
+            top: 40px;
+            bottom: 95px;
+            right: 0;
+            width: 44px;
+            background: rgba(239, 68, 68, 0.22);
+            border-left: 1px dashed #ef4444;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            font-size: 0.7rem;
+            color: #fff;
+        }
+        .safe-zone-bottom {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 95px;
+            background: rgba(239, 68, 68, 0.26);
+            border-top: 1px dashed #ef4444;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.65rem;
+            color: #fca5a5;
+            font-weight: 700;
+            text-align: center;
+            padding: 0 10px;
+        }
+
+        /* Batch Queue Section */
+        .batch-section {
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            padding: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            max-width: 1750px;
+            margin: 0 auto 30px auto;
+            width: calc(100% - 40px);
+        }
+        .batch-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+        .batch-table th, .batch-table td {
+            padding: 10px 14px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+        .batch-table th {
+            color: var(--text-muted);
+            text-transform: uppercase;
+            font-size: 0.75rem;
+            font-weight: 700;
+        }
+        .batch-table tr:hover { background: rgba(255, 255, 255, 0.02); }
+        .badge-status {
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 700;
+        }
+        .badge-queued { background: #2b2e3a; color: var(--text-muted); }
+        .badge-rendering { background: rgba(245, 120, 20, 0.2); color: #f57814; }
+        .badge-done { background: rgba(16, 185, 129, 0.2); color: #34d399; }
+
+        /* Snapshots Result */
         .snapshot-gallery {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -746,29 +1048,6 @@ def get_ui_html() -> str:
         .snapshot-card:hover { transform: scale(1.03); border-color: var(--primary); }
         .snapshot-card img { width: 100%; height: 100%; object-fit: cover; }
 
-        /* Status & Render Box */
-        .render-status-box {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            padding: 16px;
-            border-radius: var(--radius-md);
-            display: none;
-            flex-direction: column;
-            gap: 10px;
-        }
-        .progress-bar {
-            width: 100%;
-            height: 8px;
-            background: #2b2e38;
-            border-radius: 4px;
-            overflow: hidden;
-        }
-        .progress-fill {
-            height: 100%;
-            background: linear-gradient(90deg, #f57814, #10b981);
-            width: 0%;
-            transition: width 0.3s;
-        }
         .cli-code {
             background: #090a0d;
             border: 1px solid var(--border);
@@ -789,9 +1068,12 @@ def get_ui_html() -> str:
             <span>Universal Clipper Studio</span>
             <span class="brand-badge">9:16 PRO</span>
         </div>
-        <div class="gpu-badge" id="gpuStatusBadge">
-            <span class="dot-pulse"></span>
-            <span id="gpuStatusText">Detecting AMD AMF GPU...</span>
+        <div class="header-actions">
+            <button class="btn btn-sm" id="safeZoneToggleBtn">👁️ Safe-Zones: OFF</button>
+            <div class="gpu-badge" id="gpuStatusBadge">
+                <span class="dot-pulse"></span>
+                <span id="gpuStatusText">Detecting AMD AMF GPU...</span>
+            </div>
         </div>
     </header>
 
@@ -799,43 +1081,82 @@ def get_ui_html() -> str:
         <!-- LEFT PANEL: Visual Crop & Scrubber -->
         <div class="panel">
             <div class="panel-header">
-                <span class="panel-title"><span>✂️</span> Source Video & Visual Crop Box (--box)</span>
+                <span class="panel-title"><span>✂️</span> Source Video & Precision Crop</span>
                 <span id="resBadge" style="font-size: 0.8rem; color: var(--text-muted);">1920x1080 • 60fps</span>
             </div>
 
             <div class="row-flex">
-                <input type="text" id="videoPath" placeholder="Path to source MP4 e.g. E:\\Videos\\gameplay.mp4" value="">
+                <input type="text" id="videoPath" placeholder="Path to source MP4 e.g. E:\Videos\gameplay.mp4" value="">
                 <button class="btn btn-accent" id="loadVideoBtn">Load Video</button>
                 <button class="btn" id="demoVideoBtn" title="Load sample test video">Test Clip</button>
+            </div>
+
+            <!-- Single Box / Dual Box Mode Switcher -->
+            <div class="box-mode-bar">
+                <div class="mode-toggle-group">
+                    <button class="mode-btn active" id="singleBoxModeBtn" onclick="setBoxMode('single')">🔲 Single Box (Card/Crop)</button>
+                    <button class="mode-btn" id="dualBoxModeBtn" onclick="setBoxMode('dual')">👥 Dual Box (Game + Discord/Facecam)</button>
+                </div>
+                <div class="dual-tabs" id="dualTabs">
+                    <span class="dual-tab tab-box1 active-tab" id="tabBox1" onclick="selectEditBox(1)">🟠 Box 1 (Game)</span>
+                    <span class="dual-tab tab-box2" id="tabBox2" onclick="selectEditBox(2)">🟣 Box 2 (Facecam)</span>
+                </div>
             </div>
 
             <!-- Interactive Cropper Canvas -->
             <div class="crop-container" id="cropContainer">
                 <canvas id="sourceCanvas"></canvas>
-                <div class="crop-box" id="cropBox">
-                    <div class="crop-handle handle-nw" data-dir="nw"></div>
-                    <div class="crop-handle handle-ne" data-dir="ne"></div>
-                    <div class="crop-handle handle-sw" data-dir="sw"></div>
-                    <div class="crop-handle handle-se" data-dir="se"></div>
+                <!-- Crop Box 1 (Main Game / Card) -->
+                <div class="crop-box crop-box-1" id="cropBox1">
+                    <div class="crop-handle handle-nw" data-box="1" data-dir="nw"></div>
+                    <div class="crop-handle handle-ne" data-box="1" data-dir="ne"></div>
+                    <div class="crop-handle handle-sw" data-box="1" data-dir="sw"></div>
+                    <div class="crop-handle handle-se" data-box="1" data-dir="se"></div>
+                </div>
+                <!-- Crop Box 2 (Secondary Facecam / Discord) -->
+                <div class="crop-box crop-box-2" id="cropBox2">
+                    <div class="crop-handle handle-nw" data-box="2" data-dir="nw"></div>
+                    <div class="crop-handle handle-ne" data-box="2" data-dir="ne"></div>
+                    <div class="crop-handle handle-sw" data-box="2" data-dir="sw"></div>
+                    <div class="crop-handle handle-se" data-box="2" data-dir="se"></div>
                 </div>
             </div>
 
-            <!-- Scrubber -->
+            <!-- Precision Scrubber -->
             <div class="scrubber-wrap">
                 <div class="row-flex" style="justify-content: space-between; font-size: 0.82rem; font-weight: 600;">
-                    <span id="currentTimeLabel">0:00.0</span>
-                    <span id="durationLabel">0:00.0</span>
+                    <div>
+                        <span id="currentTimeLabel" style="font-family: 'JetBrains Mono', monospace; font-size: 0.95rem; color: #fff;">0:00.0</span>
+                        <span style="color: var(--text-muted); font-size: 0.8rem;"> / <span id="durationLabel">0:00.0</span></span>
+                    </div>
+                    <div class="cut-duration-pill" id="cutDurationPill">Cut: 0:00.0 - 0:30.0 (30.0s)</div>
                 </div>
+
                 <div class="scrub-track" id="scrubTrack">
-                    <div class="scrub-progress" id="scrubProgress"></div>
-                    <div class="scrub-thumb" id="scrubThumb"></div>
+                    <div class="scrub-cut-range" id="scrubCutRange"></div>
+                    <div class="scrub-playhead" id="scrubPlayhead"></div>
+                </div>
+
+                <!-- Precision Transport & Hotkey Controls -->
+                <div class="timeline-controls-bar">
+                    <div class="row-flex">
+                        <button class="btn btn-sm" id="playBtn" onclick="togglePlayPreview()">▶ Play</button>
+                        <button class="btn btn-sm" onclick="stepFrame(-0.1)" title="Step back 0.1s (Left Arrow)">◀◀ 0.1s</button>
+                        <button class="btn btn-sm" onclick="stepFrame(0.1)" title="Step forward 0.1s (Right Arrow)">0.1s ▶▶</button>
+                    </div>
+                    <div class="row-flex">
+                        <button class="btn btn-sm" onclick="markIn()" title="Set Cut Start (Hotkey: I)"><span class="hotkey-pill">I</span> Mark In</button>
+                        <button class="btn btn-sm" onclick="markOut()" title="Set Cut End (Hotkey: O)"><span class="hotkey-pill">O</span> Mark Out</button>
+                        <button class="btn btn-sm" onclick="jumpToCut('in')">[ Jump In</button>
+                        <button class="btn btn-sm" onclick="jumpToCut('out')">Jump Out ]</button>
+                    </div>
                 </div>
             </div>
 
             <!-- Presets & Coordinates -->
             <div class="row-flex" style="justify-content: space-between;">
                 <div class="preset-pills">
-                    <span class="pill" onclick="applyPreset('skribbl')">🎮 Skribbl Board (840x660)</span>
+                    <span class="pill" onclick="applyPreset('skribbl')">🎮 Skribbl (840x660)</span>
                     <span class="pill" onclick="applyPreset('discord')">💬 Discord Voice (360x390)</span>
                     <span class="pill" onclick="applyPreset('square')">🔲 1:1 Center (960x960)</span>
                     <span class="pill" onclick="applyPreset('full')">🔄 Full Screen</span>
@@ -845,25 +1166,25 @@ def get_ui_html() -> str:
                 </div>
             </div>
 
-            <!-- Cut Times -->
+            <!-- Cut Times & Layout -->
             <div class="row-flex">
                 <div class="input-group" style="flex: 1;">
-                    <span class="input-label">Cut Start (seconds or M:SS)</span>
-                    <input type="text" id="cutStart" value="0:00">
+                    <span class="input-label">Cut Start (M:SS.cs)</span>
+                    <input type="text" id="cutStart" value="0:00.0" oninput="onCutInputChange()">
                 </div>
                 <div class="input-group" style="flex: 1;">
-                    <span class="input-label">Cut End / Duration</span>
-                    <input type="text" id="cutEnd" value="0:30">
+                    <span class="input-label">Cut End (M:SS.cs)</span>
+                    <input type="text" id="cutEnd" value="0:30.0" oninput="onCutInputChange()">
                 </div>
                 <div class="input-group" style="flex: 1;">
                     <span class="input-label">Layout Style</span>
-                    <select id="layoutSelect">
+                    <select id="layoutSelect" onchange="onLayoutChange()">
                         <option value="ambient_card" selected>ambient_card (Mobile Card + Blur)</option>
                         <option value="auto_discord">auto_discord (Smart Discord Tracker)</option>
                         <option value="center">center (Direct 9:16 Crop)</option>
-                        <option value="ambient">ambient (Proportional Ambient)</option>
                         <option value="split">split (Game + Facecam/Discord)</option>
                         <option value="discord_game">discord_game (Dual Stream)</option>
+                        <option value="ambient">ambient (Proportional Ambient)</option>
                     </select>
                 </div>
             </div>
@@ -876,18 +1197,30 @@ def get_ui_html() -> str:
                 <span style="font-size: 0.8rem; color: var(--text-muted);">Strict 1080x1920 • setsar=1</span>
             </div>
 
-            <div class="row-flex" style="align-items: flex-start; gap: 20px;">
-                <!-- Phone Mockup Preview -->
+            <div class="row-flex" style="align-items: flex-start; gap: 16px;">
+                <!-- Phone Mockup Preview with Safe-Zone Overlay -->
                 <div class="phone-mockup" id="phoneMockup">
                     <div class="phone-bg" id="phoneBg"></div>
                     <div class="phone-banner" id="phoneBanner">It GETS WORSE AND WORSE</div>
-                    <img class="phone-sticker" id="phoneSticker" src="" alt="sticker">
+                    <img class="phone-sticker" id="phoneSticker" src="" alt="sticker" title="Drag to reposition sticker">
                     <div class="phone-card" id="phoneCard"></div>
-                    <div class="phone-subs" id="phoneSubs">{\c&H002EFFFF&}SACHHA SANATANI{\c&H00FFFFFF&}</div>
+                    <div class="phone-card-sec" id="phoneCardSec"></div>
+                    <div class="phone-subs" id="phoneSubs" title="Drag up/down to adjust subtitle margin">
+                        {\c&H002EFFFF&}SACHHA SANATANI{\c&H00FFFFFF&}
+                    </div>
+
+                    <!-- Instagram / TikTok Safe-Zone Overlay HUD -->
+                    <div class="safe-zone-overlay" id="safeZoneOverlay">
+                        <div class="safe-zone-top">⚠️ Top UI Safe Zone</div>
+                        <div class="safe-zone-right">
+                            <span>❤️</span><span>💬</span><span>↗️</span><span>🎵</span>
+                        </div>
+                        <div class="safe-zone-bottom">⚠️ Caption & Audio Safe Margin (Keep Subtitles Above Here)</div>
+                    </div>
                 </div>
 
                 <!-- Customizer Controls -->
-                <div style="flex: 1; display: flex; flex-direction: column; gap: 14px;">
+                <div style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
                     <div class="input-group">
                         <span class="input-label">Top Banner Header Text</span>
                         <input type="text" id="bannerText" value="It GETS WORSE AND WORSE" oninput="updatePhoneSimulator()">
@@ -897,10 +1230,17 @@ def get_ui_html() -> str:
                         <div class="input-group" style="flex: 1;">
                             <span class="input-label">Banner Color</span>
                             <div class="row-flex">
-                                <input type="color" id="bannerColorPicker" value="#f57814" style="width: 44px; height: 38px; padding: 2px;" onchange="updatePhoneSimulator()">
+                                <input type="color" id="bannerColorPicker" value="#f57814" style="width: 44px; height: 36px; padding: 2px;" onchange="updatePhoneSimulator()">
                                 <input type="text" id="bannerColorHex" value="#F57814" oninput="updatePhoneSimulator()">
                             </div>
                         </div>
+                        <div class="input-group" style="flex: 1;">
+                            <span class="input-label">Subtitle Margin-V</span>
+                            <input type="number" id="subMarginV" value="260" oninput="updateSubMargin(this.value)">
+                        </div>
+                    </div>
+
+                    <div class="row-flex">
                         <div class="input-group" style="flex: 1;">
                             <span class="input-label">Subtitle Animation</span>
                             <select id="subAnimSelect">
@@ -908,6 +1248,13 @@ def get_ui_html() -> str:
                                 <option value="bounce">Bounce (Rubber-band)</option>
                                 <option value="shake">Shake (Punchline Wobble)</option>
                                 <option value="none">None (Static)</option>
+                            </select>
+                        </div>
+                        <div class="input-group" style="flex: 1;">
+                            <span class="input-label">Censor Bleep</span>
+                            <select id="censorBleepSelect">
+                                <option value="true" selected>Auto-Bleep Swear Words</option>
+                                <option value="false">No Bleep Tone</option>
                             </select>
                         </div>
                     </div>
@@ -946,27 +1293,16 @@ def get_ui_html() -> str:
             </div>
 
             <!-- Action Buttons -->
-            <div class="row-flex" style="margin-top: 6px;">
+            <div class="row-flex" style="margin-top: 4px;">
                 <button class="btn btn-accent" id="previewBtn" style="flex: 1;">
                     <span>⚡</span> Instant Snapshot Preview (0.8s)
                 </button>
                 <button class="btn btn-primary" id="renderBtn" style="flex: 1;">
                     <span>🚀</span> Render Reel (AMD AMF GPU)
                 </button>
-            </div>
-
-            <!-- Progress & Render Status -->
-            <div class="render-status-box" id="renderStatusBox">
-                <div class="row-flex" style="justify-content: space-between; font-size: 0.88rem; font-weight: 700;">
-                    <span id="renderStatusTitle">Rendering on AMD Radeon RX 9060 XT...</span>
-                    <span id="renderStatusPct">25%</span>
-                </div>
-                <div class="progress-bar">
-                    <div class="progress-fill" id="progressFill"></div>
-                </div>
-                <div class="row-flex" id="renderDoneActions" style="display: none; justify-content: flex-end;">
-                    <a id="downloadVideoBtn" class="btn btn-accent" href="" target="_blank">▶ Watch / Open Rendered Reel</a>
-                </div>
+                <button class="btn" id="addToQueueBtn" onclick="addToBatchQueue()" style="flex: 0.9;">
+                    <span>➕</span> Add to Queue
+                </button>
             </div>
 
             <!-- Snapshots Result -->
@@ -980,20 +1316,75 @@ def get_ui_html() -> str:
         </div>
     </div>
 
+    <!-- BOTTOM BATCH QUEUE SECTION -->
+    <div class="batch-section" id="batchSection">
+        <div class="panel-header" style="border: none; padding: 0;">
+            <div class="row-flex">
+                <span class="panel-title"><span>📋</span> Multi-Clip Batch Queue</span>
+                <span id="queueCountBadge" class="badge-status badge-queued">0 Clips Queued</span>
+            </div>
+            <div class="row-flex">
+                <button class="btn btn-sm" onclick="exportBatchJson()">💾 Export reels.json</button>
+                <button class="btn btn-sm btn-primary" id="startBatchBtn" onclick="startBatchRender()">🚀 Batch Render All (AMD GPU)</button>
+            </div>
+        </div>
+
+        <table class="batch-table" id="batchTable">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Clip Title</th>
+                    <th>Cut Range</th>
+                    <th>Layout</th>
+                    <th>Box / Crop</th>
+                    <th>Sticker / Header</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="batchTableBody">
+                <tr>
+                    <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">
+                        No clips queued yet. Set your cut range and click <strong>"➕ Add to Queue"</strong> to stack multiple reels.
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
     <script>
         // State variables
         let videoMeta = { width: 1920, height: 1080, duration: 30.0 };
         let currentTimestamp = 0.0;
-        let cropState = { x: 495, y: 120, w: 840, h: 660 };
+        let cutStart = 0.0;
+        let cutEnd = 30.0;
+        let isPlaying = false;
+        let playInterval = null;
+
+        // Box Cropping States
+        let boxMode = 'single'; // 'single' or 'dual'
+        let activeEditBox = 1;  // 1 or 2
+        let cropState1 = { x: 495, y: 120, w: 840, h: 660 }; // Box 1: Game / Card
+        let cropState2 = { x: 15, y: 30, w: 360, h: 390 };   // Box 2: Discord / Facecam
+
         let isDraggingCrop = false;
         let isResizingCrop = false;
         let activeHandle = null;
+        let dragBoxNum = 1;
         let dragStart = { x: 0, y: 0 };
         let initialCrop = { x: 0, y: 0, w: 0, h: 0 };
 
+        // Subtitle Margin & Sticker Position
+        let subtitleMarginV = 260;
+        let stickerPosY = 160;
+
+        // Batch Queue List
+        let batchQueue = [];
+
         const canvas = document.getElementById("sourceCanvas");
         const ctx = canvas.getContext("2d");
-        const cropBox = document.getElementById("cropBox");
+        const cropBox1 = document.getElementById("cropBox1");
+        const cropBox2 = document.getElementById("cropBox2");
         const cropContainer = document.getElementById("cropContainer");
 
         // Initialization
@@ -1001,7 +1392,9 @@ def get_ui_html() -> str:
             fetchHardwareStatus();
             fetchStickers();
             initScrubber();
-            initCropperEvents();
+            initCropperInteractions();
+            initPhoneDragInteractions();
+            initHotkeys();
             updatePhoneSimulator();
             updateCliCommand();
 
@@ -1012,23 +1405,21 @@ def get_ui_html() -> str:
             });
             document.getElementById("previewBtn").addEventListener("click", () => triggerPreview());
             document.getElementById("renderBtn").addEventListener("click", () => triggerRender());
+            document.getElementById("safeZoneToggleBtn").addEventListener("click", toggleSafeZones);
         });
 
         async function fetchHardwareStatus() {
             try {
                 const res = await fetch("/api/hardware");
                 const data = await res.json();
-                const badge = document.getElementById("gpuStatusBadge");
                 const text = document.getElementById("gpuStatusText");
                 if (data.amf_available) {
                     text.innerText = "AMD Radeon RX 9060 XT (AMF Active)";
                 } else {
                     text.innerText = "CPU Mode (libx264)";
-                    badge.style.color = "#f59e0b";
+                    document.getElementById("gpuStatusBadge").style.color = "#f59e0b";
                 }
-            } catch (e) {
-                console.error("Hardware probe error:", e);
-            }
+            } catch (e) {}
         }
 
         async function fetchStickers() {
@@ -1059,37 +1450,20 @@ def get_ui_html() -> str:
                 videoMeta = await res.json();
                 document.getElementById("resBadge").innerText = `${videoMeta.width}x${videoMeta.height} • ${videoMeta.duration.toFixed(1)}s`;
                 document.getElementById("durationLabel").innerText = formatTime(videoMeta.duration);
-                document.getElementById("cutEnd").value = formatTime(Math.min(30.0, videoMeta.duration));
 
-                // Load initial frame at t=0
+                cutStart = 0.0;
+                cutEnd = Math.min(30.0, videoMeta.duration);
+                document.getElementById("cutStart").value = formatTime(cutStart);
+                document.getElementById("cutEnd").value = formatTime(cutEnd);
+                updateCutRangeDOM();
+
                 seekTimestamp(0.0);
             } catch (e) {
                 alert("Failed to probe video: " + e.message);
             }
         }
 
-        async function seekTimestamp(t) {
-            currentTimestamp = Math.max(0.0, Math.min(videoMeta.duration, t));
-            document.getElementById("currentTimeLabel").innerText = formatTime(currentTimestamp);
-            const pct = (currentTimestamp / (videoMeta.duration || 1)) * 100;
-            document.getElementById("scrubProgress").style.width = pct + "%";
-            document.getElementById("scrubThumb").style.left = pct + "%";
-
-            const vpath = document.getElementById("videoPath").value.trim();
-            if (!vpath) return;
-
-            const img = new Image();
-            img.onload = () => {
-                canvas.width = img.naturalWidth;
-                canvas.height = img.naturalHeight;
-                ctx.drawImage(img, 0, 0);
-                cropBox.style.display = "block";
-                updateCropBoxDOM();
-                updatePhoneSimulator(img);
-            };
-            img.src = `/api/frame?video=${encodeURIComponent(vpath)}&t=${currentTimestamp}&_=${Date.now()}`;
-        }
-
+        // Precision Scrubber & Transport
         function initScrubber() {
             const track = document.getElementById("scrubTrack");
             let isScrubbing = false;
@@ -1112,9 +1486,149 @@ def get_ui_html() -> str:
             });
         }
 
-        // Cropper Drag & Resize Interactions
-        function initCropperEvents() {
-            cropBox.addEventListener("mousedown", (e) => {
+        async function seekTimestamp(t) {
+            currentTimestamp = Math.max(0.0, Math.min(videoMeta.duration, t));
+            document.getElementById("currentTimeLabel").innerText = formatTime(currentTimestamp);
+            const pct = (currentTimestamp / (videoMeta.duration || 1)) * 100;
+            document.getElementById("scrubPlayhead").style.left = pct + "%";
+
+            const vpath = document.getElementById("videoPath").value.trim();
+            if (!vpath) return;
+
+            const img = new Image();
+            img.onload = () => {
+                canvas.width = img.naturalWidth;
+                canvas.height = img.naturalHeight;
+                ctx.drawImage(img, 0, 0);
+                cropBox1.style.display = "block";
+                if (boxMode === 'dual') cropBox2.style.display = "block";
+                updateCropBoxDOM();
+                updatePhoneSimulator(img);
+            };
+            img.src = `/api/frame?video=${encodeURIComponent(vpath)}&t=${currentTimestamp}&_=${Date.now()}`;
+        }
+
+        function markIn() {
+            cutStart = currentTimestamp;
+            if (cutEnd <= cutStart) cutEnd = Math.min(videoMeta.duration, cutStart + 15.0);
+            document.getElementById("cutStart").value = formatTime(cutStart);
+            document.getElementById("cutEnd").value = formatTime(cutEnd);
+            updateCutRangeDOM();
+            updateCliCommand();
+        }
+
+        function markOut() {
+            cutEnd = currentTimestamp;
+            if (cutStart >= cutEnd) cutStart = Math.max(0.0, cutEnd - 15.0);
+            document.getElementById("cutStart").value = formatTime(cutStart);
+            document.getElementById("cutEnd").value = formatTime(cutEnd);
+            updateCutRangeDOM();
+            updateCliCommand();
+        }
+
+        function stepFrame(delta) {
+            seekTimestamp(currentTimestamp + delta);
+        }
+
+        function jumpToCut(point) {
+            seekTimestamp(point === 'in' ? cutStart : cutEnd);
+        }
+
+        function togglePlayPreview() {
+            const btn = document.getElementById("playBtn");
+            if (isPlaying) {
+                isPlaying = false;
+                clearInterval(playInterval);
+                btn.innerText = "▶ Play";
+            } else {
+                isPlaying = true;
+                btn.innerText = "⏸ Pause";
+                playInterval = setInterval(() => {
+                    let next = currentTimestamp + 0.25;
+                    if (next > cutEnd) next = cutStart;
+                    seekTimestamp(next);
+                }, 250);
+            }
+        }
+
+        function updateCutRangeDOM() {
+            const dur = videoMeta.duration || 1;
+            const startPct = (cutStart / dur) * 100;
+            const widthPct = ((cutEnd - cutStart) / dur) * 100;
+            const bar = document.getElementById("scrubCutRange");
+            bar.style.left = startPct + "%";
+            bar.style.width = widthPct + "%";
+
+            const diff = Math.max(0, cutEnd - cutStart).toFixed(1);
+            document.getElementById("cutDurationPill").innerText =
+                `Cut: ${formatTime(cutStart)} - ${formatTime(cutEnd)} (${diff}s)`;
+        }
+
+        function onCutInputChange() {
+            cutStart = parseTimeToSec(document.getElementById("cutStart").value);
+            cutEnd = parseTimeToSec(document.getElementById("cutEnd").value);
+            updateCutRangeDOM();
+            updateCliCommand();
+        }
+
+        // Keyboard Shortcuts (I, O, Space, Arrow keys)
+        function initHotkeys() {
+            window.addEventListener("keydown", (e) => {
+                if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
+
+                if (e.key === "i" || e.key === "I") {
+                    markIn();
+                } else if (e.key === "o" || e.key === "O") {
+                    markOut();
+                } else if (e.code === "Space") {
+                    e.preventDefault();
+                    togglePlayPreview();
+                } else if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    stepFrame(e.shiftKey ? -1.0 : -0.1);
+                } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    stepFrame(e.shiftKey ? 1.0 : 0.1);
+                } else if (e.key === "[") {
+                    jumpToCut('in');
+                } else if (e.key === "]") {
+                    jumpToCut('out');
+                }
+            });
+        }
+
+        // Dual-Box Mode Switching
+        function setBoxMode(mode) {
+            boxMode = mode;
+            document.getElementById("singleBoxModeBtn").classList.toggle("active", mode === "single");
+            document.getElementById("dualBoxModeBtn").classList.toggle("active", mode === "dual");
+            document.getElementById("dualTabs").style.display = mode === "dual" ? "flex" : "none";
+            cropBox2.style.display = mode === "dual" ? "block" : "none";
+            document.getElementById("phoneCardSec").style.display = mode === "dual" ? "block" : "none";
+
+            if (mode === "dual") {
+                document.getElementById("layoutSelect").value = "split";
+            }
+            updateCropBoxDOM();
+            updatePhoneSimulator();
+            updateCliCommand();
+        }
+
+        function selectEditBox(num) {
+            activeEditBox = num;
+            document.getElementById("tabBox1").classList.toggle("active-tab", num === 1);
+            document.getElementById("tabBox2").classList.toggle("active-tab", num === 2);
+            cropBox1.classList.toggle("active-edit", num === 1);
+            cropBox2.classList.toggle("active-edit", num === 2);
+        }
+
+        // Cropper Drag & Resize
+        function initCropperInteractions() {
+            const handleMouseDown = (e, boxNum) => {
+                dragBoxNum = boxNum;
+                selectEditBox(boxNum);
+                const curState = boxNum === 1 ? cropState1 : cropState2;
+
                 if (e.target.classList.contains("crop-handle")) {
                     isResizingCrop = true;
                     activeHandle = e.target.getAttribute("data-dir");
@@ -1122,89 +1636,162 @@ def get_ui_html() -> str:
                     isDraggingCrop = true;
                 }
                 dragStart = { x: e.clientX, y: e.clientY };
-                initialCrop = { ...cropState };
+                initialCrop = { ...curState };
                 e.preventDefault();
 
-                const onMouseMove = (ev) => {
+                const onMove = (ev) => {
                     const scaleX = canvas.width / canvas.clientWidth;
                     const scaleY = canvas.height / canvas.clientHeight;
                     const dx = (ev.clientX - dragStart.x) * scaleX;
                     const dy = (ev.clientY - dragStart.y) * scaleY;
+                    const target = dragBoxNum === 1 ? cropState1 : cropState2;
 
                     if (isDraggingCrop) {
-                        cropState.x = Math.max(0, Math.min(canvas.width - initialCrop.w, initialCrop.x + dx));
-                        cropState.y = Math.max(0, Math.min(canvas.height - initialCrop.h, initialCrop.y + dy));
+                        target.x = Math.max(0, Math.min(canvas.width - initialCrop.w, initialCrop.x + dx));
+                        target.y = Math.max(0, Math.min(canvas.height - initialCrop.h, initialCrop.y + dy));
                     } else if (isResizingCrop) {
                         if (activeHandle === "se") {
-                            cropState.w = Math.max(80, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
-                            cropState.h = Math.max(80, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
+                            target.w = Math.max(60, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
+                            target.h = Math.max(60, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
                         } else if (activeHandle === "nw") {
-                            const nw = Math.max(80, initialCrop.w - dx);
-                            const nh = Math.max(80, initialCrop.h - dy);
-                            cropState.x = initialCrop.x + (initialCrop.w - nw);
-                            cropState.y = initialCrop.y + (initialCrop.h - nh);
-                            cropState.w = nw;
-                            cropState.h = nh;
+                            const nw = Math.max(60, initialCrop.w - dx);
+                            const nh = Math.max(60, initialCrop.h - dy);
+                            target.x = initialCrop.x + (initialCrop.w - nw);
+                            target.y = initialCrop.y + (initialCrop.h - nh);
+                            target.w = nw;
+                            target.h = nh;
                         } else if (activeHandle === "ne") {
-                            cropState.w = Math.max(80, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
-                            const nh = Math.max(80, initialCrop.h - dy);
-                            cropState.y = initialCrop.y + (initialCrop.h - nh);
-                            cropState.h = nh;
+                            target.w = Math.max(60, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
+                            const nh = Math.max(60, initialCrop.h - dy);
+                            target.y = initialCrop.y + (initialCrop.h - nh);
+                            target.h = nh;
                         } else if (activeHandle === "sw") {
-                            const nw = Math.max(80, initialCrop.w - dx);
-                            cropState.x = initialCrop.x + (initialCrop.w - nw);
-                            cropState.w = nw;
-                            cropState.h = Math.max(80, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
+                            const nw = Math.max(60, initialCrop.w - dx);
+                            target.x = initialCrop.x + (initialCrop.w - nw);
+                            target.w = nw;
+                            target.h = Math.max(60, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
                         }
                     }
                     updateCropBoxDOM();
                     updateCliCommand();
                 };
 
-                const onMouseUp = () => {
+                const onUp = () => {
                     isDraggingCrop = false;
                     isResizingCrop = false;
-                    window.removeEventListener("mousemove", onMouseMove);
-                    window.removeEventListener("mouseup", onMouseUp);
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
                     updatePhoneSimulator();
                 };
 
-                window.addEventListener("mousemove", onMouseMove);
-                window.addEventListener("mouseup", onMouseUp);
-            });
+                window.addEventListener("mousemove", onMove);
+                window.addEventListener("mouseup", onUp);
+            };
+
+            cropBox1.addEventListener("mousedown", (e) => handleMouseDown(e, 1));
+            cropBox2.addEventListener("mousedown", (e) => handleMouseDown(e, 2));
         }
 
         function updateCropBoxDOM() {
             if (!canvas.clientWidth || !canvas.clientHeight) return;
             const scaleX = canvas.clientWidth / canvas.width;
             const scaleY = canvas.clientHeight / canvas.height;
-
             const cRect = canvas.getBoundingClientRect();
             const pRect = cropContainer.getBoundingClientRect();
-            const offsetLeft = cRect.left - pRect.left;
-            const offsetTop = cRect.top - pRect.top;
+            const offX = cRect.left - pRect.left;
+            const offY = cRect.top - pRect.top;
 
-            cropBox.style.left = (offsetLeft + cropState.x * scaleX) + "px";
-            cropBox.style.top = (offsetTop + cropState.y * scaleY) + "px";
-            cropBox.style.width = (cropState.w * scaleX) + "px";
-            cropBox.style.height = (cropState.h * scaleY) + "px";
+            // Box 1
+            cropBox1.style.left = (offX + cropState1.x * scaleX) + "px";
+            cropBox1.style.top = (offY + cropState1.y * scaleY) + "px";
+            cropBox1.style.width = (cropState1.w * scaleX) + "px";
+            cropBox1.style.height = (cropState1.h * scaleY) + "px";
 
-            document.getElementById("coordDisplay").innerText =
-                `--box ${Math.round(cropState.x)},${Math.round(cropState.y)},${Math.round(cropState.w)},${Math.round(cropState.h)}`;
+            // Box 2
+            if (boxMode === "dual") {
+                cropBox2.style.left = (offX + cropState2.x * scaleX) + "px";
+                cropBox2.style.top = (offY + cropState2.y * scaleY) + "px";
+                cropBox2.style.width = (cropState2.w * scaleX) + "px";
+                cropBox2.style.height = (cropState2.h * scaleY) + "px";
+                document.getElementById("coordDisplay").innerText =
+                    `--main-crop ${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)} --sec-crop ${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`;
+            } else {
+                document.getElementById("coordDisplay").innerText =
+                    `--box ${Math.round(cropState1.x)},${Math.round(cropState1.y)},${Math.round(cropState1.w)},${Math.round(cropState1.h)}`;
+            }
+        }
+
+        // Drag Subtitles & Stickers on Phone Mockup
+        function initPhoneDragInteractions() {
+            const phoneSubs = document.getElementById("phoneSubs");
+            const phoneSticker = document.getElementById("phoneSticker");
+
+            // Subtitle drag (vertical margin-v)
+            phoneSubs.addEventListener("mousedown", (e) => {
+                e.preventDefault();
+                const startY = e.clientY;
+                const startMargin = subtitleMarginV;
+
+                const onMove = (ev) => {
+                    const dy = startY - ev.clientY; // dragging up increases margin from bottom
+                    subtitleMarginV = Math.max(80, Math.min(650, startMargin + dy * 2.2));
+                    phoneSubs.style.bottom = (subtitleMarginV / 4.15) + "px";
+                    document.getElementById("subMarginV").value = Math.round(subtitleMarginV);
+                };
+                const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                };
+                window.addEventListener("mousemove", onMove);
+                window.addEventListener("mouseup", onUp);
+            });
+
+            // Sticker drag
+            phoneSticker.addEventListener("mousedown", (e) => {
+                e.preventDefault();
+                const startY = e.clientY;
+                const startTop = stickerPosY;
+
+                const onMove = (ev) => {
+                    const dy = ev.clientY - startY;
+                    stickerPosY = Math.max(20, Math.min(380, startTop + dy * 1.5));
+                    phoneSticker.style.top = (stickerPosY / 4.15) + "px";
+                };
+                const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                };
+                window.addEventListener("mousemove", onMove);
+                window.addEventListener("mouseup", onUp);
+            });
+        }
+
+        function updateSubMargin(val) {
+            subtitleMarginV = parseInt(val) || 260;
+            document.getElementById("phoneSubs").style.bottom = (subtitleMarginV / 4.15) + "px";
+        }
+
+        function toggleSafeZones() {
+            const overlay = document.getElementById("safeZoneOverlay");
+            const btn = document.getElementById("safeZoneToggleBtn");
+            const isVisible = overlay.style.display === "block";
+            overlay.style.display = isVisible ? "none" : "block";
+            btn.innerText = isVisible ? "👁️ Safe-Zones: OFF" : "👁️ Safe-Zones: ON";
+            btn.style.color = isVisible ? "var(--text-main)" : "#34d399";
         }
 
         function applyPreset(name) {
             const w = canvas.width || 1920;
             const h = canvas.height || 1080;
             if (name === "skribbl") {
-                cropState = { x: 495, y: 120, w: 840, h: 660 };
+                cropState1 = { x: 495, y: 120, w: 840, h: 660 };
             } else if (name === "discord") {
-                cropState = { x: 15, y: 30, w: 360, h: 390 };
+                cropState1 = { x: 15, y: 30, w: 360, h: 390 };
             } else if (name === "square") {
                 const side = Math.min(w, h) * 0.85;
-                cropState = { x: (w - side)/2, y: (h - side)/2, w: side, h: side };
+                cropState1 = { x: (w - side)/2, y: (h - side)/2, w: side, h: side };
             } else if (name === "full") {
-                cropState = { x: 0, y: 0, w, h };
+                cropState1 = { x: 0, y: 0, w, h };
             }
             updateCropBoxDOM();
             updatePhoneSimulator();
@@ -1220,18 +1807,27 @@ def get_ui_html() -> str:
 
             const phoneBg = document.getElementById("phoneBg");
             const phoneCard = document.getElementById("phoneCard");
+            const phoneCardSec = document.getElementById("phoneCardSec");
 
             if (canvas.width > 0) {
                 const fullDataUrl = canvas.toDataURL("image/jpeg", 0.7);
                 phoneBg.style.backgroundImage = `url(${fullDataUrl})`;
 
-                // Render cropped section to phoneCard
-                const tempC = document.createElement("canvas");
-                tempC.width = cropState.w;
-                tempC.height = cropState.h;
-                const tCtx = tempC.getContext("2d");
-                tCtx.drawImage(canvas, cropState.x, cropState.y, cropState.w, cropState.h, 0, 0, cropState.w, cropState.h);
-                phoneCard.style.backgroundImage = `url(${tempC.toDataURL("image/jpeg", 0.85)})`;
+                // Render cropped section 1 (Game / Card)
+                const c1 = document.createElement("canvas");
+                c1.width = cropState1.w;
+                c1.height = cropState1.h;
+                c1.getContext("2d").drawImage(canvas, cropState1.x, cropState1.y, cropState1.w, cropState1.h, 0, 0, cropState1.w, cropState1.h);
+                phoneCard.style.backgroundImage = `url(${c1.toDataURL("image/jpeg", 0.85)})`;
+
+                // Render cropped section 2 (Discord / Facecam) if in dual mode
+                if (boxMode === "dual") {
+                    const c2 = document.createElement("canvas");
+                    c2.width = cropState2.w;
+                    c2.height = cropState2.h;
+                    c2.getContext("2d").drawImage(canvas, cropState2.x, cropState2.y, cropState2.w, cropState2.h, 0, 0, cropState2.w, cropState2.h);
+                    phoneCardSec.style.backgroundImage = `url(${c2.toDataURL("image/jpeg", 0.85)})`;
+                }
             }
         }
 
@@ -1254,14 +1850,34 @@ def get_ui_html() -> str:
             const bColor = document.getElementById("bannerColorHex").value;
             const stk = document.getElementById("stickerSelect").value;
             const stkTime = document.getElementById("stickerTime").value;
+            const anim = document.getElementById("subAnimSelect").value;
+            const bleep = document.getElementById("censorBleepSelect").value === "true";
 
-            let cmd = `python clipper.py render "${vpath}" --out reel.mp4 --layout ${layout} --box ${Math.round(cropState.x)},${Math.round(cropState.y)},${Math.round(cropState.w)},${Math.round(cropState.h)} --gpu`;
+            let cmd = `python clipper.py render "${vpath}" --out reel.mp4 --layout ${layout}`;
+            if (boxMode === "dual") {
+                cmd += ` --main-crop ${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`;
+                cmd += ` --sec-crop ${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`;
+            } else {
+                cmd += ` --box ${Math.round(cropState1.x)},${Math.round(cropState1.y)},${Math.round(cropState1.w)},${Math.round(cropState1.h)}`;
+            }
+            cmd += ` --cut ${formatTime(cutStart)}-${formatTime(cutEnd)}`;
             if (bText) cmd += ` --top-header "${bText}"`;
             if (bColor) cmd += ` --banner-color "${bColor}"`;
             if (stk) cmd += ` --sticker ${stk}`;
             if (stkTime) cmd += ` --sticker-time ${stkTime}`;
+            if (anim !== "pop") cmd += ` --anim ${anim}`;
+            if (bleep) cmd += ` --censor-bleep`;
+            cmd += ` --gpu`;
 
             document.getElementById("cliCommandBox").innerText = cmd;
+        }
+
+        function onLayoutChange() {
+            const lay = document.getElementById("layoutSelect").value;
+            if (lay === "split" || lay === "discord_game") {
+                setBoxMode("dual");
+            }
+            updateCliCommand();
         }
 
         function formatTime(sec) {
@@ -1270,22 +1886,35 @@ def get_ui_html() -> str:
             return `${m}:${s < 10 ? '0' : ''}${s}`;
         }
 
+        function parseTimeToSec(tStr) {
+            if (!tStr) return 0.0;
+            if (tStr.includes(":")) {
+                const parts = tStr.split(":");
+                return parseFloat(parts[0]) * 60 + parseFloat(parts[1]);
+            }
+            return parseFloat(tStr) || 0.0;
+        }
+
+        // Snapshot Preview & Render Actions
         async function triggerPreview() {
             const vpath = document.getElementById("videoPath").value.trim();
             if (!vpath) return alert("Please enter video path first");
             const btn = document.getElementById("previewBtn");
-            btn.innerText = "⏳ Generating Previews (AMD GPU)...";
+            btn.innerText = "⏳ Generating (AMD GPU)...";
             btn.disabled = true;
 
             const payload = {
                 video: vpath,
                 layout: document.getElementById("layoutSelect").value,
-                box: [Math.round(cropState.x), Math.round(cropState.y), Math.round(cropState.w), Math.round(cropState.h)],
+                box: [Math.round(cropState1.x), Math.round(cropState1.y), Math.round(cropState1.w), Math.round(cropState1.h)],
+                main_crop: `${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`,
+                sec_crop: `${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`,
                 top_header: document.getElementById("bannerText").value,
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
-                start_time: 0.0,
-                duration: videoMeta.duration || 30.0
+                start_time: cutStart,
+                duration: Math.max(1.0, cutEnd - cutStart),
+                sticker_pos_y: stickerPosY
             };
 
             try {
@@ -1319,29 +1948,22 @@ def get_ui_html() -> str:
             const vpath = document.getElementById("videoPath").value.trim();
             if (!vpath) return alert("Please enter video path first");
 
-            const box = document.getElementById("renderStatusBox");
-            const fill = document.getElementById("progressFill");
-            const title = document.getElementById("renderStatusTitle");
-            const pct = document.getElementById("renderStatusPct");
-            const doneActions = document.getElementById("renderDoneActions");
-            const renderBtn = document.getElementById("renderBtn");
-
-            box.style.display = "flex";
-            doneActions.style.display = "none";
-            fill.style.width = "15%";
-            title.innerText = "Rendering on AMD Radeon RX 9060 XT (Hardware AMF)...";
-            pct.innerText = "15%";
-            renderBtn.disabled = true;
+            const btn = document.getElementById("renderBtn");
+            btn.innerText = "⏳ Rendering on AMD GPU...";
+            btn.disabled = true;
 
             const payload = {
                 video: vpath,
                 layout: document.getElementById("layoutSelect").value,
-                box: [Math.round(cropState.x), Math.round(cropState.y), Math.round(cropState.w), Math.round(cropState.h)],
+                box: [Math.round(cropState1.x), Math.round(cropState1.y), Math.round(cropState1.w), Math.round(cropState1.h)],
+                main_crop: `${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`,
+                sec_crop: `${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`,
                 top_header: document.getElementById("bannerText").value,
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
-                start_time: 0.0,
-                duration: videoMeta.duration || 30.0
+                start_time: cutStart,
+                duration: Math.max(1.0, cutEnd - cutStart),
+                sticker_pos_y: stickerPosY
             };
 
             try {
@@ -1353,30 +1975,149 @@ def get_ui_html() -> str:
                 const initData = await res.json();
                 const jobId = initData.job_id;
 
-                // Poll status
                 const pollInterval = setInterval(async () => {
                     const sRes = await fetch(`/api/status?id=${jobId}`);
                     const sData = await sRes.json();
-                    if (sData.status === "rendering") {
-                        fill.style.width = "65%";
-                        pct.innerText = "65%";
-                    } else if (sData.status === "done") {
+                    if (sData.status === "done") {
                         clearInterval(pollInterval);
-                        fill.style.width = "100%";
-                        pct.innerText = "100%";
-                        title.innerText = `🎉 Reel Rendered Successfully in ${sData.elapsed}s (${sData.size_mb} MB)`;
-                        doneActions.style.display = "flex";
-                        document.getElementById("downloadVideoBtn").href = sData.download_url;
-                        renderBtn.disabled = false;
+                        btn.innerHTML = "<span>🚀</span> Render Reel (AMD AMF GPU)";
+                        btn.disabled = false;
+                        alert(`🎉 Reel rendered successfully in ${sData.elapsed}s (${sData.size_mb} MB)!\nOpening video...`);
+                        window.open(sData.download_url, "_blank");
                     } else if (sData.status === "error") {
                         clearInterval(pollInterval);
-                        title.innerText = "❌ Render failed: " + sData.error;
-                        renderBtn.disabled = false;
+                        btn.innerHTML = "<span>🚀</span> Render Reel (AMD AMF GPU)";
+                        btn.disabled = false;
+                        alert("❌ Render failed: " + sData.error);
                     }
                 }, 800);
             } catch (e) {
-                alert("Render call failed: " + e.message);
-                renderBtn.disabled = false;
+                alert("Render error: " + e.message);
+                btn.disabled = false;
+            }
+        }
+
+        // Multi-Clip Batch Queue
+        function addToBatchQueue() {
+            const vpath = document.getElementById("videoPath").value.trim();
+            if (!vpath) return alert("Please enter video path first");
+
+            const title = document.getElementById("bannerText").value.trim() || `Reel ${batchQueue.length + 1}`;
+            const item = {
+                id: "q_" + Date.now(),
+                title: title,
+                video: vpath,
+                layout: document.getElementById("layoutSelect").value,
+                box: [Math.round(cropState1.x), Math.round(cropState1.y), Math.round(cropState1.w), Math.round(cropState1.h)],
+                main_crop: `${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`,
+                sec_crop: `${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`,
+                cut_str: `${formatTime(cutStart)}-${formatTime(cutEnd)}`,
+                start_time: cutStart,
+                duration: Math.max(1.0, cutEnd - cutStart),
+                top_header: title,
+                banner_color: document.getElementById("bannerColorHex").value,
+                sticker: document.getElementById("stickerSelect").value || null,
+                sticker_time: document.getElementById("stickerTime").value ? document.getElementById("stickerTime").value.split("-").map(Number) : null,
+                sticker_pos_y: stickerPosY,
+                status: "Queued"
+            };
+
+            batchQueue.push(item);
+            renderBatchTable();
+            alert(`Added "${title}" (${item.cut_str}) to Batch Queue!`);
+        }
+
+        function removeQueueItem(id) {
+            batchQueue = batchQueue.filter(q => q.id !== id);
+            renderBatchTable();
+        }
+
+        function renderBatchTable() {
+            const tbody = document.getElementById("batchTableBody");
+            document.getElementById("queueCountBadge").innerText = `${batchQueue.length} Clips Queued`;
+
+            if (batchQueue.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 20px;">
+                    No clips queued yet. Set your cut range and click <strong>"➕ Add to Queue"</strong> to stack multiple reels.
+                </td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = "";
+            batchQueue.forEach((item, idx) => {
+                const tr = document.createElement("tr");
+                const statusBadge = item.status === "Done" ? '<span class="badge-status badge-done">Done</span>' :
+                                   item.status === "Rendering" ? '<span class="badge-status badge-rendering">Rendering...</span>' :
+                                   '<span class="badge-status badge-queued">Queued</span>';
+
+                tr.innerHTML = `
+                    <td>${idx + 1}</td>
+                    <td><strong>${item.title}</strong></td>
+                    <td style="font-family: 'JetBrains Mono', monospace;">${item.cut_str}</td>
+                    <td>${item.layout}</td>
+                    <td style="font-family: 'JetBrains Mono', monospace; font-size: 0.78rem;">${item.box.join(",")}</td>
+                    <td>${item.sticker || 'None'} / ${item.top_header || '-'}</td>
+                    <td>${statusBadge}</td>
+                    <td>
+                        ${item.url ? `<a href="${item.url}" target="_blank" class="btn btn-sm" style="color: #34d399;">▶ View</a>` : ''}
+                        <button class="btn btn-sm" onclick="removeQueueItem('${item.id}')" style="color: #ef4444;">🗑️</button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function exportBatchJson() {
+            if (batchQueue.length === 0) return alert("Queue is empty");
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(batchQueue, null, 2));
+            const dlAnchor = document.createElement("a");
+            dlAnchor.setAttribute("href", dataStr);
+            dlAnchor.setAttribute("download", "reels_batch.json");
+            dlAnchor.click();
+        }
+
+        async function startBatchRender() {
+            if (batchQueue.length === 0) return alert("Queue is empty. Add clips first.");
+            const btn = document.getElementById("startBatchBtn");
+            btn.innerText = "⏳ Rendering Batch on AMD GPU...";
+            btn.disabled = true;
+
+            try {
+                const res = await fetch("/api/batch_render", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ reels: batchQueue })
+                });
+                const initData = await res.json();
+                const batchId = initData.batch_id;
+
+                const pollInterval = setInterval(async () => {
+                    const bRes = await fetch(`/api/batch_status?id=${batchId}`);
+                    const bData = await bRes.json();
+
+                    if (bData.status === "rendering") {
+                        if (batchQueue[bData.current_idx - 1]) {
+                            batchQueue[bData.current_idx - 1].status = "Rendering";
+                        }
+                        renderBatchTable();
+                    } else if (bData.status === "done") {
+                        clearInterval(pollInterval);
+                        btn.innerHTML = "🚀 Batch Render All (AMD GPU)";
+                        btn.disabled = false;
+
+                        bData.completed.forEach((c, idx) => {
+                            if (batchQueue[idx]) {
+                                batchQueue[idx].status = "Done";
+                                batchQueue[idx].url = c.url;
+                            }
+                        });
+                        renderBatchTable();
+                        alert(`🎉 All ${bData.total_count} reels rendered successfully on AMD GPU in ${bData.elapsed}s!`);
+                    }
+                }, 1000);
+            } catch (e) {
+                alert("Batch render error: " + e.message);
+                btn.disabled = false;
             }
         }
     </script>

@@ -133,12 +133,26 @@ python clipper.py ui
 # Or custom port:
 python clipper.py ui --port 8080
 ```
-- **Live Video Scrubber**: Instant ~80ms JPEG frame extraction directly from the source video timeline.
-- **Visual Draggable & Resizable Crop Box (`--box`)**: Click and drag to position or resize your content bounding box with real-time coordinate calculation (`x, y, w, h`).
-- **One-Click Presets**: Skribbl Board (`840x660`), Discord Voice Chat (`360x390`), 1:1 Center Square (`960x960`), and Full Screen.
-- **Real-Time 9:16 Canvas Simulator**: Live interactive preview of the 9:16 vertical canvas with ambient blurred background, rounded card border, drop shadow, top banner pill, popping stickers, and kinetic subtitles.
-- **One-Click AMD AMF GPU Render**: Instant snapshot preview generation (< 0.8s) and full-clip rendering with animated progress bar and direct download link.
-- **Copy CLI Command**: Automatically builds the exact `python clipper.py render ...` CLI command for reproducible terminal or batch use.
+- **Precision Scrubber & NLE Range Trimmer**:
+  - Press **`I`** to Mark In (Cut Start) and **`O`** to Mark Out (Cut End).
+  - Press **`Spacebar`** to Play/Pause timeline preview.
+  - Press **`←` / `→`** arrow keys to step frame-by-frame (0.1s / 1.0s with Shift).
+  - Press **`[` / `]`** to jump playhead directly to In/Out points.
+  - Visual highlighted band shows the selected cut range and exact duration in real-time.
+- **Single & Dual-Box Visual Cropping**:
+  - **Single Box Mode**: Visual `--box` control for `ambient_card`, `center`, and `auto_discord`.
+  - **Dual Box Mode**: Simultaneously view and edit **Box 1 (Main Game 🟠)** and **Box 2 (Facecam / Discord 🟣)** for `split` and `discord_game` layouts.
+- **Social Media Safe-Zone HUD Overlay**:
+  - One-click toggle (`👁️ Safe-Zones`) displays Instagram Reels, TikTok, and YouTube Shorts UI danger zones (caption, audio disc, and action button areas).
+- **Direct Drag-to-Position on Phone Mockup**:
+  - Drag the subtitle text block vertically to dynamically adjust bottom margin (`--margin-v`).
+  - Drag the meme sticker to position it anywhere on the canvas.
+- **Multi-Clip Batch Queue**:
+  - Click **"➕ Add to Queue"** as you scrub through a long stream to stack multiple clips.
+  - **"🚀 Batch Render All (AMD GPU)"**: Background renders all queued reels consecutively with AMD AMF GPU hardware acceleration.
+  - **"💾 Export reels.json"**: One-click download of the queue as a Clipper batch config file for terminal or headless server rendering.
+- **One-Click AMD AMF GPU Render**: Instant snapshot preview generation (< 0.8s) and full reel renders.
+- **Copy CLI Command**: Builds the exact `python clipper.py render ...` CLI command live as you interact with the UI.
 
 ---
 

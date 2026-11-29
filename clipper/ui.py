@@ -508,6 +508,12 @@ def get_ui_html() -> str:
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Universal Clipper Studio — Hardware-accelerated 9:16 vertical video cropper, subtitle editor, and reel studio for Instagram Reels, Shorts, and TikTok.">
+    <meta name="theme-color" content="#0c0d10">
+    <meta property="og:title" content="Universal Clipper Studio | AMD GPU Accelerated 9:16 Studio">
+    <meta property="og:description" content="Precision cropper, subtitle animator, and 60fps AMD AMF hardware video rendering suite.">
+    <meta property="og:type" content="website">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎬</text></svg>">
     <title>Universal Clipper Studio | AMD GPU Accelerated</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
@@ -560,6 +566,7 @@ def get_ui_html() -> str:
             font-size: 1.2rem;
             font-weight: 800;
             letter-spacing: -0.5px;
+            text-wrap: balance;
         }
         .brand-badge {
             background: linear-gradient(135deg, #f57814, #e61e28);
@@ -634,6 +641,22 @@ def get_ui_html() -> str:
             display: flex;
             align-items: center;
             gap: 8px;
+            text-wrap: balance;
+        }
+        .sr-only {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            padding: 0;
+            margin: -1px;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border: 0;
+        }
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+            font-feature-settings: "tnum";
         }
 
         /* Form Controls */
@@ -648,6 +671,7 @@ def get_ui_html() -> str:
             color: var(--text-muted);
             text-transform: uppercase;
             letter-spacing: 0.5px;
+            display: block;
         }
         .row-flex {
             display: flex;
@@ -663,12 +687,14 @@ def get_ui_html() -> str:
             font-family: inherit;
             font-size: 0.88rem;
             outline: none;
-            transition: all 0.2s;
+            transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
             width: 100%;
         }
-        input[type="text"]:focus, select:focus {
+        input[type="text"]:focus-visible, input[type="number"]:focus-visible, select:focus-visible {
             border-color: var(--border-focus);
             box-shadow: 0 0 0 3px var(--accent-glow);
+            outline: 2px solid var(--border-focus);
+            outline-offset: 1px;
         }
         .btn {
             background: var(--bg-card);
@@ -683,8 +709,12 @@ def get_ui_html() -> str:
             align-items: center;
             justify-content: center;
             gap: 8px;
-            transition: all 0.15s ease-in-out;
+            transition: transform 0.15s ease-out, background-color 0.15s ease-out, box-shadow 0.15s ease-out, border-color 0.15s ease-out;
             white-space: nowrap;
+        }
+        .btn:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
         }
         .btn:hover { background: #262933; border-color: #3e4453; }
         .btn-primary {
@@ -713,6 +743,14 @@ def get_ui_html() -> str:
             padding: 5px 10px;
             font-size: 0.8rem;
             border-radius: 6px;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, ::before, ::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
+            }
         }
 
         /* Dual-Box Switcher */
@@ -883,6 +921,33 @@ def get_ui_html() -> str:
             padding: 4px 10px;
             border-radius: 6px;
             border: 1px solid rgba(56, 189, 248, 0.25);
+        }
+        .preset-pills {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .preset-pills .pill {
+            background: #252833;
+            border: 1px solid #373b4d;
+            color: #d1d5db;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.15s ease-out, background-color 0.15s ease-out, border-color 0.15s ease-out;
+            font-family: inherit;
+        }
+        .preset-pills .pill:hover {
+            background: #323645;
+            color: #fff;
+            border-color: #4b5268;
+            transform: translateY(-1px);
+        }
+        .preset-pills .pill:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
         }
 
         /* 9:16 Mobile Canvas Simulator (FREEFORM 2D CANVAS) */
@@ -1161,9 +1226,9 @@ def get_ui_html() -> str:
             <span class="brand-badge">9:16 PRO</span>
         </div>
         <div class="header-actions">
-            <button class="btn btn-sm" id="safeZoneToggleBtn">👁️ Safe-Zones: OFF</button>
-            <div class="gpu-badge" id="gpuStatusBadge">
-                <span class="dot-pulse"></span>
+            <button class="btn btn-sm" id="safeZoneToggleBtn" aria-pressed="false" aria-label="Toggle Instagram and TikTok safe-zones overlay">👁️ Safe-Zones: OFF</button>
+            <div class="gpu-badge" id="gpuStatusBadge" role="status" aria-label="GPU hardware acceleration status">
+                <span class="dot-pulse" aria-hidden="true"></span>
                 <span id="gpuStatusText">Detecting AMD AMF GPU...</span>
             </div>
         </div>
@@ -1173,44 +1238,45 @@ def get_ui_html() -> str:
         <!-- LEFT PANEL: Visual Crop & Scrubber -->
         <div class="panel">
             <div class="panel-header">
-                <span class="panel-title"><span>✂️</span> Source Video & Precision Crop</span>
-                <span id="resBadge" style="font-size: 0.8rem; color: var(--text-muted);">1920x1080 • 60fps</span>
+                <h2 class="panel-title"><span>✂️</span> Source Video & Precision Crop</h2>
+                <span id="resBadge" class="tabular-nums" style="font-size: 0.8rem; color: var(--text-muted);">1920x1080 • 60fps</span>
             </div>
 
             <div class="row-flex">
-                <input type="text" id="videoPath" placeholder="Path to source MP4 e.g. E:\Videos\gameplay.mp4" value="">
-                <button class="btn btn-accent" id="loadVideoBtn">Load Video</button>
-                <button class="btn" id="demoVideoBtn" title="Load sample test video">Test Clip</button>
+                <label for="videoPath" class="sr-only">Source Video File Path</label>
+                <input type="text" id="videoPath" placeholder="Path to source MP4 e.g. E:\Videos\gameplay.mp4" value="" aria-label="Path to source MP4 video">
+                <button class="btn btn-accent" id="loadVideoBtn" aria-label="Load video into studio">Load Video</button>
+                <button class="btn" id="demoVideoBtn" title="Load sample test video" aria-label="Load sample test video">Test Clip</button>
             </div>
 
             <!-- Single Box / Dual Box Mode Switcher -->
-            <div class="box-mode-bar">
+            <div class="box-mode-bar" role="tablist" aria-label="Crop Mode">
                 <div class="mode-toggle-group">
-                    <button class="mode-btn active" id="singleBoxModeBtn" onclick="setBoxMode('single')">🔲 Single Box (Card/Crop)</button>
-                    <button class="mode-btn" id="dualBoxModeBtn" onclick="setBoxMode('dual')">👥 Dual Box (Game + Discord/Facecam)</button>
+                    <button class="mode-btn active" id="singleBoxModeBtn" role="tab" aria-selected="true" onclick="setBoxMode('single')">🔲 Single Box (Card/Crop)</button>
+                    <button class="mode-btn" id="dualBoxModeBtn" role="tab" aria-selected="false" onclick="setBoxMode('dual')">👥 Dual Box (Game + Discord/Facecam)</button>
                 </div>
-                <div class="dual-tabs" id="dualTabs">
-                    <span class="dual-tab tab-box1 active-tab" id="tabBox1" onclick="selectEditBox(1)">🟠 Box 1 (Game)</span>
-                    <span class="dual-tab tab-box2" id="tabBox2" onclick="selectEditBox(2)">🟣 Box 2 (Facecam)</span>
+                <div class="dual-tabs" id="dualTabs" role="tablist" aria-label="Box Selector">
+                    <button type="button" class="dual-tab tab-box1 active-tab" id="tabBox1" role="tab" aria-selected="true" onclick="selectEditBox(1)" aria-label="Edit crop box 1 (Game)">🟠 Box 1 (Game)</button>
+                    <button type="button" class="dual-tab tab-box2" id="tabBox2" role="tab" aria-selected="false" onclick="selectEditBox(2)" aria-label="Edit crop box 2 (Facecam)">🟣 Box 2 (Facecam)</button>
                 </div>
             </div>
 
             <!-- Interactive Cropper Canvas -->
-            <div class="crop-container" id="cropContainer">
-                <canvas id="sourceCanvas"></canvas>
+            <div class="crop-container" id="cropContainer" aria-label="Video crop canvas">
+                <canvas id="sourceCanvas" aria-label="Source video frame"></canvas>
                 <!-- Crop Box 1 (Main Game / Card) -->
-                <div class="crop-box crop-box-1" id="cropBox1">
-                    <div class="crop-handle handle-nw" data-box="1" data-dir="nw"></div>
-                    <div class="crop-handle handle-ne" data-box="1" data-dir="ne"></div>
-                    <div class="crop-handle handle-sw" data-box="1" data-dir="sw"></div>
-                    <div class="crop-handle handle-se" data-box="1" data-dir="se"></div>
+                <div class="crop-box crop-box-1" id="cropBox1" role="region" aria-label="Crop Box 1">
+                    <div class="crop-handle handle-nw" data-box="1" data-dir="nw" role="separator" aria-label="Resize NW Box 1"></div>
+                    <div class="crop-handle handle-ne" data-box="1" data-dir="ne" role="separator" aria-label="Resize NE Box 1"></div>
+                    <div class="crop-handle handle-sw" data-box="1" data-dir="sw" role="separator" aria-label="Resize SW Box 1"></div>
+                    <div class="crop-handle handle-se" data-box="1" data-dir="se" role="separator" aria-label="Resize SE Box 1"></div>
                 </div>
                 <!-- Crop Box 2 (Secondary Facecam / Discord) -->
-                <div class="crop-box crop-box-2" id="cropBox2">
-                    <div class="crop-handle handle-nw" data-box="2" data-dir="nw"></div>
-                    <div class="crop-handle handle-ne" data-box="2" data-dir="ne"></div>
-                    <div class="crop-handle handle-sw" data-box="2" data-dir="sw"></div>
-                    <div class="crop-handle handle-se" data-box="2" data-dir="se"></div>
+                <div class="crop-box crop-box-2" id="cropBox2" role="region" aria-label="Crop Box 2">
+                    <div class="crop-handle handle-nw" data-box="2" data-dir="nw" role="separator" aria-label="Resize NW Box 2"></div>
+                    <div class="crop-handle handle-ne" data-box="2" data-dir="ne" role="separator" aria-label="Resize NE Box 2"></div>
+                    <div class="crop-handle handle-sw" data-box="2" data-dir="sw" role="separator" aria-label="Resize SW Box 2"></div>
+                    <div class="crop-handle handle-se" data-box="2" data-dir="se" role="separator" aria-label="Resize SE Box 2"></div>
                 </div>
             </div>
 
@@ -1218,42 +1284,42 @@ def get_ui_html() -> str:
             <div class="scrubber-wrap">
                 <div class="row-flex" style="justify-content: space-between; font-size: 0.82rem; font-weight: 600;">
                     <div>
-                        <span id="currentTimeLabel" style="font-family: 'JetBrains Mono', monospace; font-size: 0.95rem; color: #fff;">0:00.0</span>
-                        <span style="color: var(--text-muted); font-size: 0.8rem;"> / <span id="durationLabel">0:00.0</span></span>
+                        <span id="currentTimeLabel" class="tabular-nums" style="font-family: 'JetBrains Mono', monospace; font-size: 0.95rem; color: #fff;">0:00.0</span>
+                        <span style="color: var(--text-muted); font-size: 0.8rem;"> / <span id="durationLabel" class="tabular-nums">0:00.0</span></span>
                     </div>
-                    <div class="cut-duration-pill" id="cutDurationPill">Cut: 0:00.0 - 0:30.0 (30.0s)</div>
+                    <div class="cut-duration-pill tabular-nums" id="cutDurationPill">Cut: 0:00.0 - 0:30.0 (30.0s)</div>
                 </div>
 
-                <div class="scrub-track" id="scrubTrack">
-                    <div class="scrub-cut-range" id="scrubCutRange"></div>
-                    <div class="scrub-playhead" id="scrubPlayhead"></div>
+                <div class="scrub-track" id="scrubTrack" role="slider" tabindex="0" aria-label="Video scrubber timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <div class="scrub-cut-range" id="scrubCutRange" aria-hidden="true"></div>
+                    <div class="scrub-playhead" id="scrubPlayhead" aria-hidden="true"></div>
                 </div>
 
                 <!-- Precision Transport & Hotkey Controls -->
                 <div class="timeline-controls-bar">
                     <div class="row-flex">
-                        <button class="btn btn-sm" id="playBtn" onclick="togglePlayPreview()">▶ Play</button>
-                        <button class="btn btn-sm" onclick="stepFrame(-0.1)" title="Step back 0.1s (Left Arrow)">◀◀ 0.1s</button>
-                        <button class="btn btn-sm" onclick="stepFrame(0.1)" title="Step forward 0.1s (Right Arrow)">0.1s ▶▶</button>
+                        <button class="btn btn-sm" id="playBtn" onclick="togglePlayPreview()" aria-label="Play or pause video preview">▶ Play</button>
+                        <button class="btn btn-sm" onclick="stepFrame(-0.1)" title="Step back 0.1s (Left Arrow)" aria-label="Step back 0.1 seconds (Left Arrow)">◀◀ 0.1s</button>
+                        <button class="btn btn-sm" onclick="stepFrame(0.1)" title="Step forward 0.1s (Right Arrow)" aria-label="Step forward 0.1 seconds (Right Arrow)">0.1s ▶▶</button>
                     </div>
                     <div class="row-flex">
-                        <button class="btn btn-sm" onclick="markIn()" title="Set Cut Start (Hotkey: I)"><span class="hotkey-pill">I</span> Mark In</button>
-                        <button class="btn btn-sm" onclick="markOut()" title="Set Cut End (Hotkey: O)"><span class="hotkey-pill">O</span> Mark Out</button>
-                        <button class="btn btn-sm" onclick="jumpToCut('in')">[ Jump In</button>
-                        <button class="btn btn-sm" onclick="jumpToCut('out')">Jump Out ]</button>
+                        <button class="btn btn-sm" onclick="markIn()" title="Set Cut Start (Hotkey: I)" aria-label="Set cut start time (Hotkey: I)"><span class="hotkey-pill" aria-hidden="true">I</span> Mark In</button>
+                        <button class="btn btn-sm" onclick="markOut()" title="Set Cut End (Hotkey: O)" aria-label="Set cut end time (Hotkey: O)"><span class="hotkey-pill" aria-hidden="true">O</span> Mark Out</button>
+                        <button class="btn btn-sm" onclick="jumpToCut('in')" aria-label="Jump to cut start">[ Jump In</button>
+                        <button class="btn btn-sm" onclick="jumpToCut('out')" aria-label="Jump to cut end">Jump Out ]</button>
                     </div>
                 </div>
             </div>
 
             <!-- Presets & Coordinates -->
             <div class="row-flex" style="justify-content: space-between;">
-                <div class="preset-pills">
-                    <span class="pill" onclick="applyPreset('skribbl')">🎮 Skribbl (840x660)</span>
-                    <span class="pill" onclick="applyPreset('square')">🔲 1:1 Square (800x800)</span>
-                    <span class="pill" onclick="applyPreset('discord')">💬 Discord Voice (360x390)</span>
-                    <span class="pill" onclick="applyPreset('full')">🔄 Reset Full</span>
+                <div class="preset-pills" role="toolbar" aria-label="Crop aspect presets">
+                    <button type="button" class="pill" onclick="applyPreset('skribbl')">🎮 Skribbl (840x660)</button>
+                    <button type="button" class="pill" onclick="applyPreset('square')">🔲 1:1 Square (800x800)</button>
+                    <button type="button" class="pill" onclick="applyPreset('discord')">💬 Discord Voice (360x390)</button>
+                    <button type="button" class="pill" onclick="applyPreset('full')">🔄 Reset Full</button>
                 </div>
-                <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; color: #f57814; font-weight: 700;" id="coordDisplay">
+                <div class="tabular-nums" style="font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; color: #f57814; font-weight: 700;" id="coordDisplay">
                     --box 495,120,840,660
                 </div>
             </div>
@@ -1261,16 +1327,16 @@ def get_ui_html() -> str:
             <!-- Cut Times & Layout -->
             <div class="row-flex">
                 <div class="input-group" style="flex: 1;">
-                    <span class="input-label">Cut Start (M:SS.cs)</span>
-                    <input type="text" id="cutStart" value="0:00.0" oninput="onCutInputChange()">
+                    <label for="cutStart" class="input-label">Cut Start (M:SS.cs)</label>
+                    <input type="text" id="cutStart" class="tabular-nums" value="0:00.0" oninput="onCutInputChange()" aria-label="Cut start time">
                 </div>
                 <div class="input-group" style="flex: 1;">
-                    <span class="input-label">Cut End (M:SS.cs)</span>
-                    <input type="text" id="cutEnd" value="0:30.0" oninput="onCutInputChange()">
+                    <label for="cutEnd" class="input-label">Cut End (M:SS.cs)</label>
+                    <input type="text" id="cutEnd" class="tabular-nums" value="0:30.0" oninput="onCutInputChange()" aria-label="Cut end time">
                 </div>
                 <div class="input-group" style="flex: 1;">
-                    <span class="input-label">Layout Style</span>
-                    <select id="layoutSelect" onchange="onLayoutChange()">
+                    <label for="layoutSelect" class="input-label">Layout Style</label>
+                    <select id="layoutSelect" onchange="onLayoutChange()" aria-label="Layout style selector">
                         <option value="ambient_card" selected>ambient_card (Mobile Card + Blur)</option>
                         <option value="auto_discord">auto_discord (Smart Discord Tracker)</option>
                         <option value="center">center (Direct 9:16 Crop)</option>
@@ -1348,26 +1414,27 @@ def get_ui_html() -> str:
                 <!-- Customizer Controls -->
                 <div style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
                     <div class="input-group">
-                        <span class="input-label">Top Banner Header Text</span>
-                        <input type="text" id="bannerText" value="It GETS WORSE AND WORSE" oninput="updatePhoneSimulator()">
+                        <label for="bannerText" class="input-label">Top Banner Header Text</label>
+                        <input type="text" id="bannerText" value="It GETS WORSE AND WORSE" oninput="updatePhoneSimulator()" aria-label="Top banner header text">
                     </div>
 
                     <div class="input-group">
-                        <span class="input-label">Subtitle Text (Live Preview)</span>
-                        <input type="text" id="subTextInput" value="SACHHA SANATANI" oninput="updateSubtitleDisplay()">
+                        <label for="subTextInput" class="input-label">Subtitle Text (Live Preview)</label>
+                        <input type="text" id="subTextInput" value="SACHHA SANATANI" oninput="updateSubtitleDisplay()" aria-label="Subtitle text live preview">
                     </div>
 
                     <div class="row-flex">
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Banner Color</span>
+                            <label for="bannerColorHex" class="input-label">Banner Color</label>
                             <div class="row-flex">
-                                <input type="color" id="bannerColorPicker" value="#f57814" style="width: 44px; height: 36px; padding: 2px;" onchange="updatePhoneSimulator()">
-                                <input type="text" id="bannerColorHex" value="#F57814" oninput="updatePhoneSimulator()">
+                                <label for="bannerColorPicker" class="sr-only">Choose banner color</label>
+                                <input type="color" id="bannerColorPicker" value="#f57814" style="width: 44px; height: 36px; padding: 2px;" onchange="updatePhoneSimulator()" aria-label="Choose banner color visually">
+                                <input type="text" id="bannerColorHex" class="tabular-nums" value="#F57814" oninput="updatePhoneSimulator()" aria-label="Banner hex color code">
                             </div>
                         </div>
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Subtitle Animation</span>
-                            <select id="subAnimSelect">
+                            <label for="subAnimSelect" class="input-label">Subtitle Animation</label>
+                            <select id="subAnimSelect" aria-label="Subtitle animation style">
                                 <option value="pop" selected>Pop (Scale Pop)</option>
                                 <option value="bounce">Bounce (Rubber-band)</option>
                                 <option value="shake">Shake (Punchline Wobble)</option>
@@ -1378,22 +1445,22 @@ def get_ui_html() -> str:
 
                     <div class="row-flex">
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Sticker Image</span>
-                            <select id="stickerSelect" onchange="updateStickerPreview()">
+                            <label for="stickerSelect" class="input-label">Sticker Image</label>
+                            <select id="stickerSelect" onchange="updateStickerPreview()" aria-label="Select sticker overlay">
                                 <option value="" selected>None</option>
                                 <option value="modi">Modi (modi_sticker.png)</option>
                             </select>
                         </div>
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Sticker Time Window</span>
-                            <input type="text" id="stickerTime" placeholder="e.g. 23.0-27.5">
+                            <label for="stickerTime" class="input-label">Sticker Time Window</label>
+                            <input type="text" id="stickerTime" class="tabular-nums" placeholder="e.g. 23.0-27.5" aria-label="Sticker active timestamp window">
                         </div>
                     </div>
 
                     <div class="row-flex">
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Sound Effect (SFX)</span>
-                            <select id="sfxSelect">
+                            <label for="sfxSelect" class="input-label">Sound Effect (SFX)</label>
+                            <select id="sfxSelect" aria-label="Select sound effect">
                                 <option value="" selected>None</option>
                                 <option value="vine_boom">Vine Boom</option>
                                 <option value="chicken">Screaming Chicken Meme</option>
@@ -1402,80 +1469,80 @@ def get_ui_html() -> str:
                             </select>
                         </div>
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">SFX Timestamp</span>
-                            <input type="number" id="sfxTime" step="0.1" placeholder="e.g. 29.5">
+                            <label for="sfxTime" class="input-label">SFX Timestamp</label>
+                            <input type="number" id="sfxTime" class="tabular-nums" step="0.1" placeholder="e.g. 29.5" aria-label="Sound effect trigger timestamp">
                         </div>
                     </div>
 
                     <!-- Canvas Reset Controls -->
                     <div class="row-flex" style="margin-top: 4px;">
-                        <button class="btn btn-sm" onclick="centerCanvasElement('card')">Center Card</button>
-                        <button class="btn btn-sm" onclick="centerCanvasElement('sticker')">Center Sticker</button>
-                        <button class="btn btn-sm" onclick="centerCanvasElement('subs')">Reset Subs Margin</button>
+                        <button class="btn btn-sm" onclick="centerCanvasElement('card')" aria-label="Center video card on canvas">Center Card</button>
+                        <button class="btn btn-sm" onclick="centerCanvasElement('sticker')" aria-label="Center sticker on canvas">Center Sticker</button>
+                        <button class="btn btn-sm" onclick="centerCanvasElement('subs')" aria-label="Reset subtitles margin on canvas">Reset Subs Margin</button>
                     </div>
                 </div>
             </div>
 
             <!-- Action Buttons -->
             <div class="row-flex" style="margin-top: 4px;">
-                <button class="btn btn-accent" id="previewBtn" style="flex: 1;">
-                    <span>⚡</span> Instant Snapshot Preview (0.8s)
+                <button class="btn btn-accent" id="previewBtn" style="flex: 1;" aria-label="Trigger instant 0.8s snapshot preview">
+                    <span aria-hidden="true">⚡</span> Instant Snapshot Preview (0.8s)
                 </button>
-                <button class="btn btn-primary" id="renderBtn" style="flex: 1;">
-                    <span>🚀</span> Render Reel (AMD AMF GPU)
+                <button class="btn btn-primary" id="renderBtn" style="flex: 1;" aria-label="Render full vertical reel with AMD AMF GPU hardware acceleration">
+                    <span aria-hidden="true">🚀</span> Render Reel (AMD AMF GPU)
                 </button>
-                <button class="btn" id="addToQueueBtn" onclick="addToBatchQueue()" style="flex: 0.9;">
-                    <span>➕</span> Add to Queue
+                <button class="btn" id="addToQueueBtn" onclick="addToBatchQueue()" style="flex: 0.9;" aria-label="Add current clip and crop to batch queue">
+                    <span aria-hidden="true">➕</span> Add to Queue
                 </button>
             </div>
 
             <!-- Render In-Progress & Result Card (Instant HTML5 Video Player) -->
-            <div class="render-card" id="renderCard" style="display: none;">
+            <div class="render-card" id="renderCard" style="display: none;" role="region" aria-label="Render output status and playback">
                 <!-- Active Loading State -->
-                <div id="renderLoadingState" style="display: none; flex-direction: column; gap: 10px;">
+                <div id="renderLoadingState" style="display: none; flex-direction: column; gap: 10px;" role="status" aria-live="polite">
                     <div class="row-flex" style="justify-content: space-between; font-weight: 700; font-size: 0.9rem;">
                         <span>🚀 Rendering on AMD Radeon RX 9060 XT (Hardware AMF)...</span>
-                        <span id="renderTimerText" style="font-family: 'JetBrains Mono', monospace; color: var(--primary);">0.0s</span>
+                        <span id="renderTimerText" class="tabular-nums" style="font-family: 'JetBrains Mono', monospace; color: var(--primary);">0.0s</span>
                     </div>
                     <div class="render-progress-track">
-                        <div class="render-progress-bar" id="renderProgressBar"></div>
+                        <div class="render-progress-bar" id="renderProgressBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="10" aria-label="Render progress"></div>
                     </div>
                 </div>
 
                 <!-- Completed Reel Player & Actions -->
-                <div id="renderSuccessState" style="display: none; flex-direction: column; gap: 14px;">
+                <div id="renderSuccessState" style="display: none; flex-direction: column; gap: 14px;" role="status">
                     <div class="row-flex" style="justify-content: space-between; align-items: center;">
                         <div style="font-weight: 800; font-size: 1.05rem; color: #34d399; display: flex; align-items: center; gap: 8px;">
-                            <span>🎉</span>
+                            <span aria-hidden="true">🎉</span>
                             <span>Reel Rendered Successfully!</span>
-                            <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-muted); font-family: 'JetBrains Mono', monospace;" id="renderStatsPill">2.1s • 0.34 MB</span>
+                            <span class="tabular-nums" style="font-size: 0.75rem; font-weight: 600; color: var(--text-muted); font-family: 'JetBrains Mono', monospace;" id="renderStatsPill">2.1s • 0.34 MB</span>
                         </div>
                         <div class="gpu-badge" style="padding: 4px 10px; font-size: 0.75rem;">
-                            <span class="dot-pulse"></span>
+                            <span class="dot-pulse" aria-hidden="true"></span>
                             <span>AMF HW Encoded</span>
                         </div>
                     </div>
 
                     <div style="display: flex; gap: 16px; align-items: center;">
                         <div style="width: 130px; height: 231px; background: #000; border-radius: 12px; overflow: hidden; border: 2px solid var(--primary); box-shadow: 0 8px 24px rgba(0,0,0,0.8); flex-shrink: 0;">
-                            <video id="renderedPlayer" controls autoplay loop playsinline style="width: 100%; height: 100%; object-fit: cover;"></video>
+                            <video id="renderedPlayer" controls autoplay loop playsinline aria-label="Rendered reel video preview" style="width: 100%; height: 100%; object-fit: cover;"></video>
                         </div>
                         <div style="flex: 1; display: flex; flex-direction: column; gap: 10px;">
                             <div style="font-size: 0.85rem; color: var(--text-muted);">
-                                File: <strong style="color: #fff; font-family: 'JetBrains Mono', monospace;" id="renderedFileName">reel.mp4</strong>
+                                File: <strong class="tabular-nums" style="color: #fff; font-family: 'JetBrains Mono', monospace;" id="renderedFileName">reel.mp4</strong>
                             </div>
                             <div style="font-size: 0.82rem; color: var(--text-muted);">
-                                Saved in Project: <span style="color: #38bdf8; font-family: 'JetBrains Mono', monospace;" id="renderedFileLoc">reels/reel.mp4</span>
+                                Saved in Project: <span class="tabular-nums" style="color: #38bdf8; font-family: 'JetBrains Mono', monospace;" id="renderedFileLoc">reels/reel.mp4</span>
                             </div>
                             <div class="row-flex" style="flex-wrap: wrap; gap: 8px; margin-top: 4px;">
-                                <a id="downloadReelBtn" href="" download class="btn btn-primary" style="flex: 1;">
-                                    <span>📥</span> Download Reel (.mp4)
+                                <a id="downloadReelBtn" href="" download class="btn btn-primary" style="flex: 1;" aria-label="Download rendered MP4 video file">
+                                    <span aria-hidden="true">📥</span> Download Reel (.mp4)
                                 </a>
-                                <button class="btn btn-accent" id="openPlayerBtn">
-                                    <span>▶</span> Play in Windows
+                                <button class="btn btn-accent" id="openPlayerBtn" aria-label="Open rendered video in default Windows media player">
+                                    <span aria-hidden="true">▶</span> Play in Windows
                                 </button>
-                                <button class="btn" id="revealReelBtn">
-                                    <span>📂</span> Reveal in reels/
+                                <button class="btn" id="revealReelBtn" aria-label="Reveal rendered video in Windows File Explorer">
+                                    <span aria-hidden="true">📂</span> Reveal in reels/
                                 </button>
                             </div>
                         </div>
@@ -1697,6 +1764,22 @@ def get_ui_html() -> str:
                     window.removeEventListener("mousemove", onMove);
                 }, { once: true });
             });
+
+            track.addEventListener("keydown", (e) => {
+                if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    stepFrame(e.shiftKey ? -1.0 : -0.1);
+                } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    stepFrame(e.shiftKey ? 1.0 : 0.1);
+                } else if (e.key === "Home") {
+                    e.preventDefault();
+                    seekTimestamp(0);
+                } else if (e.key === "End") {
+                    e.preventDefault();
+                    seekTimestamp(videoMeta.duration);
+                }
+            });
         }
 
         async function seekTimestamp(t) {
@@ -1704,6 +1787,8 @@ def get_ui_html() -> str:
             document.getElementById("currentTimeLabel").innerText = formatTime(currentTimestamp);
             const pct = (currentTimestamp / (videoMeta.duration || 1)) * 100;
             document.getElementById("scrubPlayhead").style.left = pct + "%";
+            const track = document.getElementById("scrubTrack");
+            if (track) track.setAttribute("aria-valuenow", Math.round(pct));
 
             const vpath = document.getElementById("videoPath").value.trim();
             if (!vpath) return;
@@ -1813,8 +1898,12 @@ def get_ui_html() -> str:
         // Dual-Box Mode Switching
         function setBoxMode(mode) {
             boxMode = mode;
-            document.getElementById("singleBoxModeBtn").classList.toggle("active", mode === "single");
-            document.getElementById("dualBoxModeBtn").classList.toggle("active", mode === "dual");
+            const singleBtn = document.getElementById("singleBoxModeBtn");
+            const dualBtn = document.getElementById("dualBoxModeBtn");
+            singleBtn.classList.toggle("active", mode === "single");
+            dualBtn.classList.toggle("active", mode === "dual");
+            singleBtn.setAttribute("aria-selected", mode === "single" ? "true" : "false");
+            dualBtn.setAttribute("aria-selected", mode === "dual" ? "true" : "false");
             document.getElementById("dualTabs").style.display = mode === "dual" ? "flex" : "none";
             cropBox2.style.display = mode === "dual" ? "block" : "none";
             document.getElementById("phoneCardSec").style.display = mode === "dual" ? "block" : "none";
@@ -1829,8 +1918,12 @@ def get_ui_html() -> str:
 
         function selectEditBox(num) {
             activeEditBox = num;
-            document.getElementById("tabBox1").classList.toggle("active-tab", num === 1);
-            document.getElementById("tabBox2").classList.toggle("active-tab", num === 2);
+            const t1 = document.getElementById("tabBox1");
+            const t2 = document.getElementById("tabBox2");
+            t1.classList.toggle("active-tab", num === 1);
+            t2.classList.toggle("active-tab", num === 2);
+            t1.setAttribute("aria-selected", num === 1 ? "true" : "false");
+            t2.setAttribute("aria-selected", num === 2 ? "true" : "false");
             cropBox1.classList.toggle("active-edit", num === 1);
             cropBox2.classList.toggle("active-edit", num === 2);
         }
@@ -2078,6 +2171,7 @@ def get_ui_html() -> str:
             overlay.style.display = isVisible ? "none" : "block";
             btn.innerText = isVisible ? "👁️ Safe-Zones: OFF" : "👁️ Safe-Zones: ON";
             btn.style.color = isVisible ? "var(--text-main)" : "#34d399";
+            btn.setAttribute("aria-pressed", isVisible ? "false" : "true");
         }
 
         function applyPreset(name) {

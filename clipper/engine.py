@@ -176,6 +176,22 @@ def render_reel(
             input_args.extend(["-t", str(duration)])
         input_args.extend(["-i", source_to_use])
 
+        # Auto-generate inline subtitles if custom text was provided without an ASS file
+        if not ass_subtitle_path and sub_text and sub_text.strip():
+            auto_ass = os.path.join(temp_dir, "temp_inline_subs.ass")
+            eff_dur = float(duration) if duration else 30.0
+            clean_sub = sub_text.strip()
+            events = [{"start": 0.0, "end": eff_dur, "text": clean_sub}]
+            build_ass_script(
+                events=events,
+                out_path=auto_ass,
+                margin_v=margin_v,
+                anim_type=sub_anim,
+                inject_emojis=inject_emojis,
+                pacing_mode=pacing_mode
+            )
+            ass_subtitle_path = auto_ass
+
         # Windows safe path for subtitles in filtergraph
         safe_ass = ""
         if ass_subtitle_path and os.path.exists(ass_subtitle_path):
@@ -227,6 +243,7 @@ def render_reel(
                     top_title=top_header,
                     banner_color=banner_color,
                     sticker_path=sticker_path if not sticker_time else None,
+                    sticker_pos=sticker_pos,
                     main_border_box=None,
                     sec_border_box=None
                 )
@@ -237,13 +254,18 @@ def render_reel(
                 curr_v = "[v_template]"
 
             if has_timed_sticker:
-                stk_360 = os.path.join(temp_dir, "temp_center_sticker.png")
-                create_rounded_sticker_image(sticker_path, stk_360, size=(360, 360))
-                extra_inputs.extend(["-i", stk_360])
+                stk_w = sticker_pos[2] if (sticker_pos and len(sticker_pos) > 2) else 360
+                stk_h = sticker_pos[3] if (sticker_pos and len(sticker_pos) > 3) else 360
+                stk_x = sticker_pos[0] if sticker_pos else (CANVAS_WIDTH - stk_w) // 2
+                stk_y = sticker_pos[1] if sticker_pos else sticker_pos_y
+
+                stk_custom = os.path.join(temp_dir, "temp_center_sticker.png")
+                create_rounded_sticker_image(sticker_path, stk_custom, size=(stk_w, stk_h))
+                extra_inputs.extend(["-i", stk_custom])
                 timed_in_idx = next_in_idx
                 next_in_idx += 1
                 o_start, o_end = sticker_time
-                fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay=(W-w)/2:{sticker_pos_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
+                fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay={stk_x}:{stk_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
                 curr_v = "[v_pop]"
 
             if progress_bar:
@@ -491,11 +513,17 @@ def render_reel(
                 f"[tmp_box][sec]overlay={sec_pos[0]}:{sec_pos[1]}[tmp2];",
                 f"[tmp2][1:v]overlay=0:0:shortest=1[v_comp]"
             ]
+            curr_split_v = "[v_comp]"
+            if progress_bar:
+                eff_dur = float(duration) if duration else 30.0
+                fc_parts.append(f";{curr_split_v}{build_progress_bar_filter(eff_dur, height=8, color=progress_bar_color)}[v_pb]")
+                curr_split_v = "[v_pb]"
+
             if safe_ass:
-                fc_parts.append(f";[v_comp]subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
+                fc_parts.append(f";{curr_split_v}subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
             else:
-                fc_parts.append(f";[v_comp]setsar=1,fps=60[v_out]")
+                fc_parts.append(f";{curr_split_v}setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
 
             fc = "".join(fc_parts)
@@ -540,11 +568,17 @@ def render_reel(
                 f"[tmp_box][disc]overlay={d_pos[0]}:{d_pos[1]}[tmp2];",
                 f"[tmp2][1:v]overlay=0:0:shortest=1[v_comp]"
             ]
+            curr_split_v = "[v_comp]"
+            if progress_bar:
+                eff_dur = float(duration) if duration else 30.0
+                fc_parts.append(f";{curr_split_v}{build_progress_bar_filter(eff_dur, height=8, color=progress_bar_color)}[v_pb]")
+                curr_split_v = "[v_pb]"
+
             if safe_ass:
-                fc_parts.append(f";[v_comp]subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
+                fc_parts.append(f";{curr_split_v}subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
             else:
-                fc_parts.append(f";[v_comp]setsar=1,fps=60[v_out]")
+                fc_parts.append(f";{curr_split_v}setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
 
             fc = "".join(fc_parts)

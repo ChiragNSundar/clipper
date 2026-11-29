@@ -1,20 +1,24 @@
 ---
 version: alpha
 name: universal-clipper-studio
-description: Design system and token specifications for Universal Clipper Studio (9:16 Vertical Video Studio).
+description: Studio-grade design system and token specification for Universal Clipper Studio (Obsidian Cinema Console).
 colors:
-  background-base: "#0c0d10"
-  background-surface: "#14161b"
-  background-card: "#1c1e26"
-  border-default: "#292d38"
-  border-focus: "#6366f1"
-  primary: "#f57814"
-  accent: "#6366f1"
-  discord: "#5865f2"
-  success: "#10b981"
-  danger: "#ef4444"
-  text-primary: "#f3f4f6"
-  text-muted: "#9ca3af"
+  bg-canvas: "#08090d"
+  bg-deck: "#0e1118"
+  bg-surface: "#141824"
+  bg-surface-hover: "#1c2233"
+  border-subtle: "#1c2130"
+  border-medium: "#283046"
+  border-highlight: "#3d496a"
+  accent-flame: "#ff5e00"
+  accent-amber: "#f59e0b"
+  accent-cyan: "#06b6d4"
+  accent-blurple: "#5865f2"
+  accent-emerald: "#10b981"
+  accent-rose: "#f43f5e"
+  text-high: "#f8fafc"
+  text-medium: "#94a3b8"
+  text-low: "#64748b"
 typography:
   sans:
     fontFamily: Plus Jakarta Sans
@@ -22,28 +26,38 @@ typography:
     fontFamily: JetBrains Mono
   display:
     fontFamily: Plus Jakarta Sans
-    fontSize: 20px
+    fontSize: 22px
     lineHeight: 28px
     fontWeight: 800
   heading:
     fontFamily: Plus Jakarta Sans
     fontSize: 16px
-    lineHeight: 24px
+    lineHeight: 22px
     fontWeight: 700
+  subheading:
+    fontFamily: Plus Jakarta Sans
+    fontSize: 13px
+    lineHeight: 18px
+    fontWeight: 600
   body:
     fontFamily: Plus Jakarta Sans
-    fontSize: 14px
+    fontSize: 13px
     lineHeight: 20px
     fontWeight: 500
   code:
     fontFamily: JetBrains Mono
-    fontSize: 13px
-    lineHeight: 18px
+    fontSize: 12px
+    lineHeight: 16px
     fontWeight: 600
+  timecode:
+    fontFamily: JetBrains Mono
+    fontSize: 14px
+    lineHeight: 18px
+    fontWeight: 700
 rounded:
   base: 6px
   md: 10px
-  lg: 14px
+  lg: 16px
   full: 9999px
 spacing:
   xs: 4px
@@ -51,67 +65,71 @@ spacing:
   md: 12px
   lg: 16px
   xl: 20px
-  xxl: 24px
+  xxl: 28px
 ---
 
 ## Overview
-Universal Clipper Studio is a high-performance desktop-first web studio for transforming landscape desktop footage into 9:16 mobile reels and shorts with hardware AMD AMF GPU encoding. The interface adopts a dark, cyber-grade production console aesthetic with high-contrast neon accents, crisp data displays, and real-time canvas simulators.
+Universal Clipper Studio is a precision video workstation designed for turning landscape desktop footage and streams into high-engagement 9:16 vertical shorts. Built on an Obsidian Cinema Console design language, it combines hardware-accelerated telemetry with tactical editing surfaces, high-contrast transport controls, tactile feedback indicators, and real-time WYSIWYG mobile previews.
 
 ## Colors
-- **Surface Foundations**: High-contrast layered dark neutrals (`#0c0d10` base, `#14161b` panels, `#1c1e26` cards) designed for focused video editing sessions without eye fatigue.
-- **Accents**:
-  - `primary` (`#f57814`): Core branding and primary render action triggers.
-  - `accent` (`#6366f1`): Precision crop controls and active tool modes.
-  - `discord` (`#5865f2`): Discord voice tracker and secondary facecam crops.
-  - `success` (`#10b981`): Hardware GPU acceleration active indicators and completed jobs.
-  - `danger` (`#ef4444`): Destructive operations and error states.
+- **Obsidian Foundations**: Deep layered neutrals (`#08090d` master canvas, `#0e1118` studio deck, `#141824` control modules) evoke professional grading consoles like DaVinci Resolve while reducing luminance fatigue during long editing sessions.
+- **Signal Accents**:
+  - `accent-flame` (`#ff5e00`): Primary render trigger, active crop box bounding indicators, and cut range selections.
+  - `accent-cyan` (`#06b6d4`): Playhead needle, timecode scrubbing markers, and frame stepping indicators.
+  - `accent-emerald` (`#10b981`): Hardware AMF GPU acceleration active status and completed reel notifications.
+  - `accent-blurple` (`#5865f2`): Secondary Discord voice and facecam bounding boxes.
+  - `accent-amber` (`#f59e0b`): Warning safe-zone boundaries and caution alerts.
+  - `accent-rose` (`#f43f5e`): Destructive operations and error telemetry.
 
 ## Themes
-| Surface Role | Default (Dark Console) | High-Contrast Fallback |
+| Surface Role | Obsidian Cinema (Default) | Ultra-Contrast OLED Fallback |
 | :--- | :--- | :--- |
-| `background-base` | `#0c0d10` | `#000000` |
-| `background-surface` | `#14161b` | `#111111` |
-| `border-default` | `#292d38` | `#444444` |
-| `text-primary` | `#f3f4f6` | `#ffffff` |
+| `bg-canvas` | `#08090d` | `#000000` |
+| `bg-deck` | `#0e1118` | `#080808` |
+| `border-subtle` | `#1c2130` | `#282828` |
+| `text-high` | `#f8fafc` | `#ffffff` |
 
 ## Typography
-- **UI & Headings**: `Plus Jakarta Sans` for clean geometric legibility at small sizes and high-impact headings.
-- **Data & Timestamps**: `JetBrains Mono` with mandatory `tabular-nums` for scrubber playheads, cut durations, coordinates, and render timers to prevent layout jitter during scrub.
-- **Headings**: Use `text-wrap: balance` for titles and modal headers.
+- **Primary Interface**: `Plus Jakarta Sans` for clean, contemporary geometric legibility across headers, control labels, and buttons.
+- **Timecode & Data Readouts**: `JetBrains Mono` with mandatory `tabular-nums` for all scrub counters, coordinate readouts, hotkey badges, and hardware stats.
+- **Hierarchy Balance**: Headlines use `text-wrap: balance` to prevent awkward orphan words.
 
 ## Layout
-- **Two-Column Desktop Console**:
-  - Left Panel (1.15fr): Source video inspection, interactive multi-box cropper, and precision transport scrubber.
-  - Right Panel (0.85fr): 9:16 Mobile Canvas Simulator (270x480px scaled 1:4 to 1080x1920px), text overlay controls, and render studio.
-- **Responsive Stacking**: Collapses into a single vertical scroll column at viewports below 1280px.
-- **Fixed z-index Scale**:
-  - Base content: `1`
-  - Drag handles & overlay controls: `10`
-  - Sticky navigation header: `100`
+- **Two-Column Command Center**:
+  - Left Console Deck (1.2fr): 16:9 Cinema Source Monitor, multi-box precision bounding box editor, and precision transport scrubber with I/O cut range.
+  - Right Console Deck (0.8fr): 9:16 Smartphone Simulator (270x480px rendered at 4.0× multiplier to 1080x1920px), Inspector parameters, and Render Master module.
+- **Bottom Batch Drawer**: Fixed docked batch processing queue showing queued clips, quick export, and multi-render progress.
+- **Z-Index Layering**:
+  - Base surfaces: `1`
+  - Drag handles and crop controls: `10`
+  - Sticky studio top bar: `100`
+  - Modals and toast notifications: `1000`
 
 ## Elevation & Depth
-- **Depth Layers**: Three subtle tiers formed by background lightness differences (`#0c0d10` → `#14161b` → `#1c1e26`) bounded by 1px solid borders (`#292d38`).
-- **Glow Accents**: 12–15px soft colored shadows (`rgba(245, 120, 20, 0.35)`) used strictly on active crop boxes and primary rendering triggers.
+- **Precision Milled Borders**: Crisp 1px borders (`#1c2130` resting, `#283046` hover, `#3d496a` active) define panels without heavy drop shadows.
+- **Tactile Glow Highlights**: Subtle directional luminescence (`0 0 20px rgba(255, 94, 0, 0.25)`) reserved strictly for active transport elements and the primary AMD GPU Render CTA.
+- **Glass Shrouds**: Top bar and simulator safe-zone HUD use `backdrop-filter: blur(16px)` with semi-transparent surfaces (`rgba(14, 17, 24, 0.85)`).
 
 ## Shapes
-- **Panels**: `14px` (`--radius-lg`) rounded containers with 18px inner padding.
-- **Interactive Controls & Inputs**: `10px` (`--radius-md`) rounded elements with 9px vertical padding.
-- **Badges & Pills**: `6px` (`--radius-base`) to `20px` pill radius for concise status labels.
+- **Outer Decks**: `16px` (`--rounded-lg`) border radius with structural 18–20px interior gutters.
+- **Control Inputs & Segmented Tabs**: `10px` (`--rounded-md`) border radius with high-contrast active states.
+- **Telemetry Badges & Hotkey Pills**: `6px` (`--rounded-base`) to full pill (`9999px`) for quick scanability.
 
 ## Components
-- **Precision Scrubber**: Dedicated timeline track with interactive range markers (`Mark In`, `Mark Out`), playhead indicator, and 0.1s frame stepping controls.
-- **Freeform 2D Canvas**: 9:16 mobile canvas simulator supporting full horizontal and vertical coordinate transforms with 4 corner resize handles (`NW`, `NE`, `SW`, `SE`).
-- **In-Studio Video Player**: HTML5 video playback card embedded directly in the canvas panel upon render completion with 1-click Download, Reveal in Explorer, and Media Player actions.
+- **Cinema Source Monitor**: 16:9 canvas container with subtle grid backing, dual-box crop guides, and real-time resolution badge (`1080p • 60fps`).
+- **Tactical Scrubber Track**: Filmstrip-style timeline with highlighted cut band, floating needle playhead, frame-step buttons, and hotkey pills (`[I]` Mark In, `[O]` Mark Out).
+- **Freeform 2D Phone Simulator**: Realistic smartphone bezel featuring smooth corner handles for freeform moving and scaling of video card, sticker, text header, and subtitles.
+- **Render Master Deck**: Hardware status monitor that transitions into an embedded HTML5 video player upon completion, complete with 1-click Download, Media Player launch, and Explorer reveal.
 
 ## Do's and Don'ts
 ### Do's
-- MUST use `tabular-nums` for all timecode, coordinate, and duration readouts.
-- MUST label all form controls with semantic `<label for="...">` or accessible `aria-label` attributes.
-- MUST support keyboard navigation (`Tab`, `Space`, `Enter`, `Left`/`Right` arrow stepping) across all interactive elements.
-- MUST respect `prefers-reduced-motion` media queries on pulsating or entrance animations.
+- MUST format all numbers, times, and timestamps with `tabular-nums` and monospace styling.
+- MUST use subtle compositor transforms (`translateY(-1px)`) for button hover interactions.
+- MUST provide keyboard shortcuts (`Space` toggle play, `Left`/`Right` arrow frame step, `I`/`O` mark in/out).
+- MUST respect `prefers-reduced-motion` across all pulse and hover effects.
 
 ### Don'ts
-- NEVER animate layout properties (`width`, `height`, `top`, `left`, `margin`) during transitions; use compositor-only `transform` and `opacity`.
-- NEVER remove focus outlines without providing a high-visibility replacement (`box-shadow: 0 0 0 3px var(--accent-glow)`).
-- NEVER use unlabelled icon-only buttons.
-- NEVER block paste events on file path or text inputs.
+- NEVER use generic purple-gradient SaaS card styling.
+- NEVER animate layout properties like `width`, `height`, or `margin` during state transitions.
+- NEVER hide or omit accessible `aria-label`s on icon-only transport buttons.
+- NEVER leave inputs without associated `<label>` or `<label class="sr-only">`.

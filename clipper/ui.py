@@ -2,10 +2,11 @@
 """
 Interactive Visual Web Cropper & Reel Studio for Universal Clipper
 Features:
+- Freeform 2D Canvas Dragging & Resizing (Move and scale Video Card, Sticker, Subtitle, and Banner anywhere like CapCut/Canva)
+- Clean Subtitle Rendering (Zero ASS tag glitches, live text input, and yellow pop highlight)
 - Precision timeline scrubber with I/O range trimming, hotkeys, and frame stepping
-- Single-box and optional Dual-box cropping (Gameplay + Facecam/Discord)
+- Single-box and Dual-box cropping with strict boundary clamping (No negative coordinates)
 - Social Media Safe-Zone HUD overlay (Instagram Reels / TikTok / Shorts)
-- Interactive drag-to-position for subtitles and stickers directly on phone mockup
 - Multi-clip batch queue with one-click AMD AMF GPU batch rendering & reels.json export
 """
 
@@ -247,7 +248,11 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
 
         c_start = float(payload.get("start_time", 0.0))
         c_dur = float(payload.get("duration", 30.0))
-        sticker_pos_y = int(payload.get("sticker_pos_y", 160))
+
+        # 2D Freeform transform coordinates
+        card_pos = tuple(payload["card_pos"]) if payload.get("card_pos") and len(payload["card_pos"]) == 2 else None
+        card_size = tuple(payload["card_size"]) if payload.get("card_size") and len(payload["card_size"]) == 2 else None
+        sticker_pos = tuple(payload["sticker_pos"]) if payload.get("sticker_pos") and len(payload["sticker_pos"]) == 4 else None
 
         job_prefix = f"prev_{int(time.time()*1000)}"
         out_base = os.path.join(PREVIEWS_DIR, f"{job_prefix}.mp4")
@@ -258,6 +263,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 output_video=out_base,
                 layout=layout,
                 content_box=content_box,
+                card_pos=card_pos,
+                card_size=card_size,
                 main_crop=main_crop,
                 sec_crop=sec_crop,
                 start_time=c_start,
@@ -265,8 +272,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 top_header=top_header,
                 banner_color=banner_color,
                 sticker_path=sticker,
+                sticker_pos=sticker_pos,
                 sticker_time=sticker_time,
-                sticker_pos_y=sticker_pos_y,
                 prefer_gpu=True,
                 preview_mode=True
             )
@@ -315,7 +322,11 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
 
                 c_start = float(payload.get("start_time", 0.0))
                 c_dur = float(payload.get("duration", 30.0))
-                sticker_pos_y = int(payload.get("sticker_pos_y", 160))
+
+                # 2D Freeform transform coordinates
+                card_pos = tuple(payload["card_pos"]) if payload.get("card_pos") and len(payload["card_pos"]) == 2 else None
+                card_size = tuple(payload["card_size"]) if payload.get("card_size") and len(payload["card_size"]) == 2 else None
+                sticker_pos = tuple(payload["sticker_pos"]) if payload.get("sticker_pos") and len(payload["sticker_pos"]) == 4 else None
 
                 sfx_cues = []
                 sfx_raw = payload.get("sfx", None)
@@ -328,6 +339,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                     output_video=out_path,
                     layout=layout,
                     content_box=content_box,
+                    card_pos=card_pos,
+                    card_size=card_size,
                     main_crop=main_crop,
                     sec_crop=sec_crop,
                     start_time=c_start,
@@ -335,8 +348,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                     top_header=top_header,
                     banner_color=banner_color,
                     sticker_path=sticker,
+                    sticker_pos=sticker_pos,
                     sticker_time=sticker_time,
-                    sticker_pos_y=sticker_pos_y,
                     sfx_cues=sfx_cues if sfx_cues else None,
                     prefer_gpu=True
                 )
@@ -394,11 +407,17 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                     if s_time and isinstance(s_time, list) and len(s_time) == 2:
                         s_time = (float(s_time[0]), float(s_time[1]))
 
+                    c_pos = tuple(r["card_pos"]) if r.get("card_pos") and len(r["card_pos"]) == 2 else None
+                    c_size = tuple(r["card_size"]) if r.get("card_size") and len(r["card_size"]) == 2 else None
+                    s_pos = tuple(r["sticker_pos"]) if r.get("sticker_pos") and len(r["sticker_pos"]) == 4 else None
+
                     render_reel(
                         input_video=r["video"],
                         output_video=out_path,
                         layout=r.get("layout", "ambient_card"),
                         content_box=content_box,
+                        card_pos=c_pos,
+                        card_size=c_size,
                         main_crop=r.get("main_crop", "640:480:320:160"),
                         sec_crop=r.get("sec_crop", "230:250:0:15"),
                         start_time=float(r.get("start_time", 0.0)),
@@ -406,8 +425,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                         top_header=r.get("top_header", None),
                         banner_color=b_color,
                         sticker_path=r.get("sticker", None),
+                        sticker_pos=s_pos,
                         sticker_time=s_time,
-                        sticker_pos_y=int(r.get("sticker_pos_y", 160)),
                         prefer_gpu=True
                     )
                     BATCH_JOBS[batch_id]["completed"].append({
@@ -709,7 +728,6 @@ def get_ui_html() -> str:
             overflow: hidden;
             border: 1px solid var(--border);
             user-select: none;
-            cursor: crosshair;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -722,7 +740,7 @@ def get_ui_html() -> str:
             margin: 0 auto;
         }
 
-        /* Crop Bounding Boxes */
+        /* Crop Bounding Boxes on Source */
         .crop-box {
             position: absolute;
             cursor: move;
@@ -826,18 +844,16 @@ def get_ui_html() -> str:
             border: 1px solid rgba(56, 189, 248, 0.25);
         }
 
-        /* 9:16 Mobile Canvas Simulator */
+        /* 9:16 Mobile Canvas Simulator (FREEFORM 2D CANVAS) */
         .phone-mockup {
-            width: 260px;
-            height: 462px;
+            width: 270px;
+            height: 480px;
             background: #000;
             border-radius: 32px;
             border: 6px solid #2d313d;
             box-shadow: 0 14px 40px rgba(0, 0, 0, 0.7);
             position: relative;
             overflow: hidden;
-            display: flex;
-            flex-direction: column;
             user-select: none;
         }
         .phone-bg {
@@ -848,30 +864,55 @@ def get_ui_html() -> str:
             filter: blur(14px) brightness(0.65);
             transform: scale(1.1);
         }
-        .phone-banner {
-            position: relative;
+
+        /* Canvas Interactive Elements (Card, Sticker, Banner, Subs) */
+        .canvas-el {
+            position: absolute;
+            cursor: move;
             z-index: 10;
-            margin: 14px auto 0 auto;
+            box-sizing: border-box;
+            user-select: none;
+        }
+        .canvas-el.selected-el {
+            outline: 2px solid #f57814 !important;
+            box-shadow: 0 0 12px rgba(245, 120, 20, 0.6) !important;
+        }
+        .el-handle {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background: #fff;
+            border: 2px solid #f57814;
+            border-radius: 2px;
+            display: none;
+            z-index: 50;
+        }
+        .canvas-el.selected-el .el-handle {
+            display: block;
+        }
+
+        .phone-banner {
+            left: 25px;
+            top: 14px;
+            width: 220px;
             background: #f57814;
             color: #fff;
             font-weight: 800;
             font-size: 0.72rem;
-            padding: 4px 12px;
+            padding: 6px 12px;
             border-radius: 12px;
             border: 2px solid #fff;
             text-align: center;
-            max-width: 85%;
             box-shadow: 0 4px 10px rgba(0,0,0,0.5);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .phone-card {
-            position: relative;
-            z-index: 5;
-            width: 90%;
-            height: 175px;
-            margin: 10px auto;
+            left: 15px;
+            top: 135px;
+            width: 240px;
+            height: 188px;
             background: #111;
             border-radius: 12px;
             border: 2px solid rgba(255, 255, 255, 0.9);
@@ -881,11 +922,10 @@ def get_ui_html() -> str:
             background-position: center;
         }
         .phone-card-sec {
-            position: relative;
-            z-index: 6;
-            width: 48%;
-            height: 95px;
-            margin: -6px auto 0 auto;
+            left: 70px;
+            top: 330px;
+            width: 130px;
+            height: 100px;
             background: #18191c;
             border-radius: 10px;
             border: 2px solid #5865f2;
@@ -896,40 +936,27 @@ def get_ui_html() -> str:
             display: none;
         }
         .phone-sticker {
-            position: absolute;
-            z-index: 15;
-            top: 48px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 68px;
-            height: 68px;
+            left: 95px;
+            top: 45px;
+            width: 80px;
+            height: 80px;
             border-radius: 16px;
             border: 2px solid white;
             box-shadow: 0 6px 16px rgba(0,0,0,0.6);
             display: none;
             object-fit: cover;
-            cursor: move;
         }
         .phone-subs {
-            position: absolute;
-            z-index: 20;
-            bottom: 60px;
-            left: 0;
-            right: 0;
+            left: 15px;
+            top: 395px;
+            width: 240px;
             text-align: center;
             font-family: Impact, sans-serif;
-            font-size: 1.05rem;
+            font-size: 1.15rem;
+            line-height: 1.25;
             color: #fff;
             text-shadow: 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000;
-            padding: 0 10px;
-            cursor: ns-resize;
-        }
-        .phone-subs:hover::after {
-            content: " [↕ Drag Margin]";
-            font-size: 0.65rem;
-            font-family: sans-serif;
-            color: #38bdf8;
-            text-shadow: none;
+            padding: 4px;
         }
 
         /* Social Media Safe-Zone HUD Overlay */
@@ -937,7 +964,7 @@ def get_ui_html() -> str:
             position: absolute;
             inset: 0;
             pointer-events: none;
-            z-index: 30;
+            z-index: 80;
             display: none;
         }
         .safe-zone-top {
@@ -945,7 +972,7 @@ def get_ui_html() -> str:
             top: 0;
             left: 0;
             right: 0;
-            height: 38px;
+            height: 40px;
             background: rgba(239, 68, 68, 0.22);
             border-bottom: 1px dashed #ef4444;
             display: flex;
@@ -957,7 +984,7 @@ def get_ui_html() -> str:
         }
         .safe-zone-right {
             position: absolute;
-            top: 40px;
+            top: 42px;
             bottom: 95px;
             right: 0;
             width: 44px;
@@ -1157,9 +1184,9 @@ def get_ui_html() -> str:
             <div class="row-flex" style="justify-content: space-between;">
                 <div class="preset-pills">
                     <span class="pill" onclick="applyPreset('skribbl')">🎮 Skribbl (840x660)</span>
+                    <span class="pill" onclick="applyPreset('square')">🔲 1:1 Square (800x800)</span>
                     <span class="pill" onclick="applyPreset('discord')">💬 Discord Voice (360x390)</span>
-                    <span class="pill" onclick="applyPreset('square')">🔲 1:1 Center (960x960)</span>
-                    <span class="pill" onclick="applyPreset('full')">🔄 Full Screen</span>
+                    <span class="pill" onclick="applyPreset('full')">🔄 Reset Full</span>
                 </div>
                 <div style="font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; color: #f57814; font-weight: 700;" id="coordDisplay">
                     --box 495,120,840,660
@@ -1190,23 +1217,57 @@ def get_ui_html() -> str:
             </div>
         </div>
 
-        <!-- RIGHT PANEL: 9:16 Canvas Simulator & Reel Controls -->
+        <!-- RIGHT PANEL: 9:16 Canvas Simulator (Freeform 2D Visual Editor) -->
         <div class="panel">
             <div class="panel-header">
                 <span class="panel-title"><span>📱</span> 9:16 Mobile Canvas Simulator</span>
-                <span style="font-size: 0.8rem; color: var(--text-muted);">Strict 1080x1920 • setsar=1</span>
+                <span style="font-size: 0.8rem; color: var(--text-muted);">Click & Drag Any Element to Reposition/Resize</span>
             </div>
 
             <div class="row-flex" style="align-items: flex-start; gap: 16px;">
-                <!-- Phone Mockup Preview with Safe-Zone Overlay -->
-                <div class="phone-mockup" id="phoneMockup">
+                <!-- Freeform Phone Mockup Editor -->
+                <div class="phone-mockup" id="phoneMockup" onclick="onPhoneCanvasClick(event)">
                     <div class="phone-bg" id="phoneBg"></div>
-                    <div class="phone-banner" id="phoneBanner">It GETS WORSE AND WORSE</div>
-                    <img class="phone-sticker" id="phoneSticker" src="" alt="sticker" title="Drag to reposition sticker">
-                    <div class="phone-card" id="phoneCard"></div>
-                    <div class="phone-card-sec" id="phoneCardSec"></div>
-                    <div class="phone-subs" id="phoneSubs" title="Drag up/down to adjust subtitle margin">
-                        {\c&H002EFFFF&}SACHHA SANATANI{\c&H00FFFFFF&}
+
+                    <!-- Top Banner (Draggable) -->
+                    <div class="canvas-el phone-banner" id="phoneBanner" data-layer="banner">
+                        It GETS WORSE AND WORSE
+                        <div class="el-handle handle-nw" data-layer="banner" data-dir="nw"></div>
+                        <div class="el-handle handle-ne" data-layer="banner" data-dir="ne"></div>
+                        <div class="el-handle handle-sw" data-layer="banner" data-dir="sw"></div>
+                        <div class="el-handle handle-se" data-layer="banner" data-dir="se"></div>
+                    </div>
+
+                    <!-- Meme Sticker (Freeform Drag & Scale) -->
+                    <img class="canvas-el phone-sticker" id="phoneSticker" src="" alt="sticker" data-layer="sticker">
+                    <div class="el-handle handle-nw" id="stkHandleNW" data-layer="sticker" data-dir="nw"></div>
+                    <div class="el-handle handle-ne" id="stkHandleNE" data-layer="sticker" data-dir="ne"></div>
+                    <div class="el-handle handle-sw" id="stkHandleSW" data-layer="sticker" data-dir="sw"></div>
+                    <div class="el-handle handle-se" id="stkHandleSE" data-layer="sticker" data-dir="se"></div>
+
+                    <!-- Main Video Content Card (Freeform Drag & Scale) -->
+                    <div class="canvas-el phone-card" id="phoneCard" data-layer="card">
+                        <div class="el-handle handle-nw" data-layer="card" data-dir="nw"></div>
+                        <div class="el-handle handle-ne" data-layer="card" data-dir="ne"></div>
+                        <div class="el-handle handle-sw" data-layer="card" data-dir="sw"></div>
+                        <div class="el-handle handle-se" data-layer="card" data-dir="se"></div>
+                    </div>
+
+                    <!-- Secondary Discord / Facecam Card (Dual Mode) -->
+                    <div class="canvas-el phone-card-sec" id="phoneCardSec" data-layer="card-sec">
+                        <div class="el-handle handle-nw" data-layer="card-sec" data-dir="nw"></div>
+                        <div class="el-handle handle-ne" data-layer="card-sec" data-dir="ne"></div>
+                        <div class="el-handle handle-sw" data-layer="card-sec" data-dir="sw"></div>
+                        <div class="el-handle handle-se" data-layer="card-sec" data-dir="se"></div>
+                    </div>
+
+                    <!-- Subtitles (Draggable & Tag-Free) -->
+                    <div class="canvas-el phone-subs" id="phoneSubs" data-layer="subs">
+                        <span style="color: #2effff;">SACHHA</span> <span style="color: #ffffff;">SANATANI</span>
+                        <div class="el-handle handle-nw" data-layer="subs" data-dir="nw"></div>
+                        <div class="el-handle handle-ne" data-layer="subs" data-dir="ne"></div>
+                        <div class="el-handle handle-sw" data-layer="subs" data-dir="sw"></div>
+                        <div class="el-handle handle-se" data-layer="subs" data-dir="se"></div>
                     </div>
 
                     <!-- Instagram / TikTok Safe-Zone Overlay HUD -->
@@ -1226,6 +1287,11 @@ def get_ui_html() -> str:
                         <input type="text" id="bannerText" value="It GETS WORSE AND WORSE" oninput="updatePhoneSimulator()">
                     </div>
 
+                    <div class="input-group">
+                        <span class="input-label">Subtitle Text (Live Preview)</span>
+                        <input type="text" id="subTextInput" value="SACHHA SANATANI" oninput="updateSubtitleDisplay()">
+                    </div>
+
                     <div class="row-flex">
                         <div class="input-group" style="flex: 1;">
                             <span class="input-label">Banner Color</span>
@@ -1235,26 +1301,12 @@ def get_ui_html() -> str:
                             </div>
                         </div>
                         <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Subtitle Margin-V</span>
-                            <input type="number" id="subMarginV" value="260" oninput="updateSubMargin(this.value)">
-                        </div>
-                    </div>
-
-                    <div class="row-flex">
-                        <div class="input-group" style="flex: 1;">
                             <span class="input-label">Subtitle Animation</span>
                             <select id="subAnimSelect">
                                 <option value="pop" selected>Pop (Scale Pop)</option>
                                 <option value="bounce">Bounce (Rubber-band)</option>
                                 <option value="shake">Shake (Punchline Wobble)</option>
                                 <option value="none">None (Static)</option>
-                            </select>
-                        </div>
-                        <div class="input-group" style="flex: 1;">
-                            <span class="input-label">Censor Bleep</span>
-                            <select id="censorBleepSelect">
-                                <option value="true" selected>Auto-Bleep Swear Words</option>
-                                <option value="false">No Bleep Tone</option>
                             </select>
                         </div>
                     </div>
@@ -1288,6 +1340,13 @@ def get_ui_html() -> str:
                             <span class="input-label">SFX Timestamp</span>
                             <input type="number" id="sfxTime" step="0.1" placeholder="e.g. 29.5">
                         </div>
+                    </div>
+
+                    <!-- Canvas Reset Controls -->
+                    <div class="row-flex" style="margin-top: 4px;">
+                        <button class="btn btn-sm" onclick="centerCanvasElement('card')">Center Card</button>
+                        <button class="btn btn-sm" onclick="centerCanvasElement('sticker')">Center Sticker</button>
+                        <button class="btn btn-sm" onclick="centerCanvasElement('subs')">Reset Subs Margin</button>
                     </div>
                 </div>
             </div>
@@ -1361,7 +1420,7 @@ def get_ui_html() -> str:
         let isPlaying = false;
         let playInterval = null;
 
-        // Box Cropping States
+        // Box Cropping States on Source
         let boxMode = 'single'; // 'single' or 'dual'
         let activeEditBox = 1;  // 1 or 2
         let cropState1 = { x: 495, y: 120, w: 840, h: 660 }; // Box 1: Game / Card
@@ -1369,14 +1428,26 @@ def get_ui_html() -> str:
 
         let isDraggingCrop = false;
         let isResizingCrop = false;
-        let activeHandle = null;
+        let activeCropHandle = null;
         let dragBoxNum = 1;
-        let dragStart = { x: 0, y: 0 };
+        let cropDragStart = { x: 0, y: 0 };
         let initialCrop = { x: 0, y: 0, w: 0, h: 0 };
 
-        // Subtitle Margin & Sticker Position
-        let subtitleMarginV = 260;
-        let stickerPosY = 160;
+        // 2D Canvas Freeform Elements on 9:16 Phone Mockup
+        // Coordinates normalized to 1080x1920 video canvas
+        let canvasTransforms = {
+            card: { x: 60, y: 540, w: 960, h: 750 },
+            sticker: { x: 380, y: 180, w: 320, h: 320 },
+            banner: { x: 100, y: 55, w: 880, h: 140 },
+            subs: { x: 60, y: 1580, w: 960, h: 160 }
+        };
+
+        let selectedCanvasLayer = null;
+        let isDraggingCanvasEl = false;
+        let isResizingCanvasEl = false;
+        let activeElHandle = null;
+        let elDragStart = { x: 0, y: 0 };
+        let elInitialPos = { x: 0, y: 0, w: 0, h: 0 };
 
         // Batch Queue List
         let batchQueue = [];
@@ -1386,15 +1457,17 @@ def get_ui_html() -> str:
         const cropBox1 = document.getElementById("cropBox1");
         const cropBox2 = document.getElementById("cropBox2");
         const cropContainer = document.getElementById("cropContainer");
+        const phoneMockup = document.getElementById("phoneMockup");
 
         // Initialization
         window.addEventListener("DOMContentLoaded", async () => {
             fetchHardwareStatus();
             fetchStickers();
             initScrubber();
-            initCropperInteractions();
-            initPhoneDragInteractions();
+            initSourceCropInteractions();
+            initFreeformCanvasInteractions();
             initHotkeys();
+            updateSubtitleDisplay();
             updatePhoneSimulator();
             updateCliCommand();
 
@@ -1457,10 +1530,31 @@ def get_ui_html() -> str:
                 document.getElementById("cutEnd").value = formatTime(cutEnd);
                 updateCutRangeDOM();
 
+                // If vertical video (1080x1920), start with a clean centered crop box so it can move anywhere
+                if (videoMeta.width <= 1080) {
+                    cropState1 = { x: 40, y: Math.round(videoMeta.height * 0.25), w: Math.min(1000, videoMeta.width - 80), h: 720 };
+                } else {
+                    cropState1 = { x: 495, y: 120, w: 840, h: 660 };
+                }
+
                 seekTimestamp(0.0);
             } catch (e) {
                 alert("Failed to probe video: " + e.message);
             }
+        }
+
+        // Subtitle text live update
+        function updateSubtitleDisplay() {
+            const text = document.getElementById("subTextInput").value.trim() || "SACHHA SANATANI";
+            const words = text.split(/\s+/);
+            let html = "";
+            if (words.length > 0) {
+                html += `<span style="color: #2effff;">${words[0]}</span> `;
+                if (words.length > 1) {
+                    html += `<span style="color: #ffffff;">${words.slice(1).join(" ")}</span>`;
+                }
+            }
+            document.getElementById("phoneSubs").innerHTML = html;
         }
 
         // Precision Scrubber & Transport
@@ -1622,8 +1716,8 @@ def get_ui_html() -> str:
             cropBox2.classList.toggle("active-edit", num === 2);
         }
 
-        // Cropper Drag & Resize
-        function initCropperInteractions() {
+        // Source Canvas Cropper with Strict Boundary Clamping (Zero Negatives)
+        function initSourceCropInteractions() {
             const handleMouseDown = (e, boxNum) => {
                 dragBoxNum = boxNum;
                 selectEditBox(boxNum);
@@ -1631,43 +1725,45 @@ def get_ui_html() -> str:
 
                 if (e.target.classList.contains("crop-handle")) {
                     isResizingCrop = true;
-                    activeHandle = e.target.getAttribute("data-dir");
+                    activeCropHandle = e.target.getAttribute("data-dir");
                 } else {
                     isDraggingCrop = true;
                 }
-                dragStart = { x: e.clientX, y: e.clientY };
+                cropDragStart = { x: e.clientX, y: e.clientY };
                 initialCrop = { ...curState };
                 e.preventDefault();
 
                 const onMove = (ev) => {
                     const scaleX = canvas.width / canvas.clientWidth;
                     const scaleY = canvas.height / canvas.clientHeight;
-                    const dx = (ev.clientX - dragStart.x) * scaleX;
-                    const dy = (ev.clientY - dragStart.y) * scaleY;
+                    const dx = (ev.clientX - cropDragStart.x) * scaleX;
+                    const dy = (ev.clientY - cropDragStart.y) * scaleY;
                     const target = dragBoxNum === 1 ? cropState1 : cropState2;
 
                     if (isDraggingCrop) {
-                        target.x = Math.max(0, Math.min(canvas.width - initialCrop.w, initialCrop.x + dx));
-                        target.y = Math.max(0, Math.min(canvas.height - initialCrop.h, initialCrop.y + dy));
+                        const maxW = Math.min(canvas.width, target.w);
+                        const maxH = Math.min(canvas.height, target.h);
+                        target.x = Math.max(0, Math.min(canvas.width - maxW, initialCrop.x + dx));
+                        target.y = Math.max(0, Math.min(canvas.height - maxH, initialCrop.y + dy));
                     } else if (isResizingCrop) {
-                        if (activeHandle === "se") {
+                        if (activeCropHandle === "se") {
                             target.w = Math.max(60, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
                             target.h = Math.max(60, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
-                        } else if (activeHandle === "nw") {
-                            const nw = Math.max(60, initialCrop.w - dx);
-                            const nh = Math.max(60, initialCrop.h - dy);
-                            target.x = initialCrop.x + (initialCrop.w - nw);
-                            target.y = initialCrop.y + (initialCrop.h - nh);
+                        } else if (activeCropHandle === "nw") {
+                            const nw = Math.max(60, Math.min(initialCrop.x + initialCrop.w, initialCrop.w - dx));
+                            const nh = Math.max(60, Math.min(initialCrop.y + initialCrop.h, initialCrop.h - dy));
+                            target.x = Math.max(0, initialCrop.x + (initialCrop.w - nw));
+                            target.y = Math.max(0, initialCrop.y + (initialCrop.h - nh));
                             target.w = nw;
                             target.h = nh;
-                        } else if (activeHandle === "ne") {
+                        } else if (activeCropHandle === "ne") {
                             target.w = Math.max(60, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
-                            const nh = Math.max(60, initialCrop.h - dy);
-                            target.y = initialCrop.y + (initialCrop.h - nh);
+                            const nh = Math.max(60, Math.min(initialCrop.y + initialCrop.h, initialCrop.h - dy));
+                            target.y = Math.max(0, initialCrop.y + (initialCrop.h - nh));
                             target.h = nh;
-                        } else if (activeHandle === "sw") {
-                            const nw = Math.max(60, initialCrop.w - dx);
-                            target.x = initialCrop.x + (initialCrop.w - nw);
+                        } else if (activeCropHandle === "sw") {
+                            const nw = Math.max(60, Math.min(initialCrop.x + initialCrop.w, initialCrop.w - dx));
+                            target.x = Math.max(0, initialCrop.x + (initialCrop.w - nw));
                             target.w = nw;
                             target.h = Math.max(60, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
                         }
@@ -1702,17 +1798,17 @@ def get_ui_html() -> str:
             const offY = cRect.top - pRect.top;
 
             // Box 1
-            cropBox1.style.left = (offX + cropState1.x * scaleX) + "px";
-            cropBox1.style.top = (offY + cropState1.y * scaleY) + "px";
-            cropBox1.style.width = (cropState1.w * scaleX) + "px";
-            cropBox1.style.height = (cropState1.h * scaleY) + "px";
+            cropBox1.style.left = Math.round(offX + cropState1.x * scaleX) + "px";
+            cropBox1.style.top = Math.round(offY + cropState1.y * scaleY) + "px";
+            cropBox1.style.width = Math.round(cropState1.w * scaleX) + "px";
+            cropBox1.style.height = Math.round(cropState1.h * scaleY) + "px";
 
             // Box 2
             if (boxMode === "dual") {
-                cropBox2.style.left = (offX + cropState2.x * scaleX) + "px";
-                cropBox2.style.top = (offY + cropState2.y * scaleY) + "px";
-                cropBox2.style.width = (cropState2.w * scaleX) + "px";
-                cropBox2.style.height = (cropState2.h * scaleY) + "px";
+                cropBox2.style.left = Math.round(offX + cropState2.x * scaleX) + "px";
+                cropBox2.style.top = Math.round(offY + cropState2.y * scaleY) + "px";
+                cropBox2.style.width = Math.round(cropState2.w * scaleX) + "px";
+                cropBox2.style.height = Math.round(cropState2.h * scaleY) + "px";
                 document.getElementById("coordDisplay").innerText =
                     `--main-crop ${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)} --sec-crop ${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`;
             } else {
@@ -1721,54 +1817,138 @@ def get_ui_html() -> str:
             }
         }
 
-        // Drag Subtitles & Stickers on Phone Mockup
-        function initPhoneDragInteractions() {
-            const phoneSubs = document.getElementById("phoneSubs");
-            const phoneSticker = document.getElementById("phoneSticker");
+        // =========================================================================
+        // FREEFORM 2D CANVAS TRANSFORMS ON 9:16 PHONE (ANYHOW I WANT LIKE AN EDITING APP)
+        // =========================================================================
+        function initFreeformCanvasInteractions() {
+            const elements = document.querySelectorAll(".canvas-el");
 
-            // Subtitle drag (vertical margin-v)
-            phoneSubs.addEventListener("mousedown", (e) => {
-                e.preventDefault();
-                const startY = e.clientY;
-                const startMargin = subtitleMarginV;
+            elements.forEach(el => {
+                el.addEventListener("mousedown", (e) => {
+                    e.stopPropagation();
+                    const layer = el.getAttribute("data-layer");
+                    selectCanvasLayer(layer);
 
-                const onMove = (ev) => {
-                    const dy = startY - ev.clientY; // dragging up increases margin from bottom
-                    subtitleMarginV = Math.max(80, Math.min(650, startMargin + dy * 2.2));
-                    phoneSubs.style.bottom = (subtitleMarginV / 4.15) + "px";
-                    document.getElementById("subMarginV").value = Math.round(subtitleMarginV);
-                };
-                const onUp = () => {
-                    window.removeEventListener("mousemove", onMove);
-                    window.removeEventListener("mouseup", onUp);
-                };
-                window.addEventListener("mousemove", onMove);
-                window.addEventListener("mouseup", onUp);
-            });
+                    if (e.target.classList.contains("el-handle")) {
+                        isResizingCanvasEl = true;
+                        activeElHandle = e.target.getAttribute("data-dir");
+                    } else {
+                        isDraggingCanvasEl = true;
+                    }
 
-            // Sticker drag
-            phoneSticker.addEventListener("mousedown", (e) => {
-                e.preventDefault();
-                const startY = e.clientY;
-                const startTop = stickerPosY;
+                    elDragStart = { x: e.clientX, y: e.clientY };
+                    const curT = canvasTransforms[layer] || { x: el.offsetLeft * 4.0, y: el.offsetTop * 4.0, w: el.offsetWidth * 4.0, h: el.offsetHeight * 4.0 };
+                    elInitialPos = { ...curT };
 
-                const onMove = (ev) => {
-                    const dy = ev.clientY - startY;
-                    stickerPosY = Math.max(20, Math.min(380, startTop + dy * 1.5));
-                    phoneSticker.style.top = (stickerPosY / 4.15) + "px";
-                };
-                const onUp = () => {
-                    window.removeEventListener("mousemove", onMove);
-                    window.removeEventListener("mouseup", onUp);
-                };
-                window.addEventListener("mousemove", onMove);
-                window.addEventListener("mouseup", onUp);
+                    const onMove = (ev) => {
+                        const S = 1080 / phoneMockup.clientWidth; // ~4.0 scale factor
+                        const dx = (ev.clientX - elDragStart.x) * S;
+                        const dy = (ev.clientY - elDragStart.y) * S;
+                        const t = canvasTransforms[layer];
+
+                        if (isDraggingCanvasEl) {
+                            t.x = Math.max(0, Math.min(1080 - t.w, elInitialPos.x + dx));
+                            t.y = Math.max(0, Math.min(1920 - t.h, elInitialPos.y + dy));
+                        } else if (isResizingCanvasEl) {
+                            if (activeElHandle === "se") {
+                                t.w = Math.max(100, Math.min(1080 - elInitialPos.x, elInitialPos.w + dx));
+                                t.h = Math.max(60, Math.min(1920 - elInitialPos.y, elInitialPos.h + dy));
+                            } else if (activeElHandle === "nw") {
+                                const nw = Math.max(100, elInitialPos.w - dx);
+                                const nh = Math.max(60, elInitialPos.h - dy);
+                                t.x = Math.max(0, elInitialPos.x + (elInitialPos.w - nw));
+                                t.y = Math.max(0, elInitialPos.y + (elInitialPos.h - nh));
+                                t.w = nw;
+                                t.h = nh;
+                            } else if (activeElHandle === "ne") {
+                                t.w = Math.max(100, Math.min(1080 - elInitialPos.x, elInitialPos.w + dx));
+                                const nh = Math.max(60, elInitialPos.h - dy);
+                                t.y = Math.max(0, elInitialPos.y + (elInitialPos.h - nh));
+                                t.h = nh;
+                            } else if (activeElHandle === "sw") {
+                                const nw = Math.max(100, elInitialPos.w - dx);
+                                t.x = Math.max(0, elInitialPos.x + (elInitialPos.w - nw));
+                                t.w = nw;
+                                t.h = Math.max(60, Math.min(1920 - elInitialPos.y, elInitialPos.h + dy));
+                            }
+                        }
+                        applyCanvasTransformsDOM();
+                        updateCliCommand();
+                    };
+
+                    const onUp = () => {
+                        isDraggingCanvasEl = false;
+                        isResizingCanvasEl = false;
+                        window.removeEventListener("mousemove", onMove);
+                        window.removeEventListener("mouseup", onUp);
+                    };
+
+                    window.addEventListener("mousemove", onMove);
+                    window.addEventListener("mouseup", onUp);
+                });
             });
         }
 
-        function updateSubMargin(val) {
-            subtitleMarginV = parseInt(val) || 260;
-            document.getElementById("phoneSubs").style.bottom = (subtitleMarginV / 4.15) + "px";
+        function onPhoneCanvasClick(e) {
+            if (e.target === phoneMockup || e.target.id === "phoneBg") {
+                selectCanvasLayer(null);
+            }
+        }
+
+        function selectCanvasLayer(layer) {
+            selectedCanvasLayer = layer;
+            document.querySelectorAll(".canvas-el").forEach(el => {
+                el.classList.toggle("selected-el", el.getAttribute("data-layer") === layer);
+            });
+        }
+
+        function applyCanvasTransformsDOM() {
+            const S = phoneMockup.clientWidth / 1080; // ~0.25 preview scale factor
+
+            // Card
+            const cEl = document.getElementById("phoneCard");
+            const cT = canvasTransforms.card;
+            cEl.style.left = Math.round(cT.x * S) + "px";
+            cEl.style.top = Math.round(cT.y * S) + "px";
+            cEl.style.width = Math.round(cT.w * S) + "px";
+            cEl.style.height = Math.round(cT.h * S) + "px";
+
+            // Sticker
+            const sEl = document.getElementById("phoneSticker");
+            const sT = canvasTransforms.sticker;
+            sEl.style.left = Math.round(sT.x * S) + "px";
+            sEl.style.top = Math.round(sT.y * S) + "px";
+            sEl.style.width = Math.round(sT.w * S) + "px";
+            sEl.style.height = Math.round(sT.h * S) + "px";
+
+            // Banner
+            const bEl = document.getElementById("phoneBanner");
+            const bT = canvasTransforms.banner;
+            bEl.style.left = Math.round(bT.x * S) + "px";
+            bEl.style.top = Math.round(bT.y * S) + "px";
+            bEl.style.width = Math.round(bT.w * S) + "px";
+
+            // Subtitles
+            const subEl = document.getElementById("phoneSubs");
+            const subT = canvasTransforms.subs;
+            subEl.style.left = Math.round(subT.x * S) + "px";
+            subEl.style.top = Math.round(subT.y * S) + "px";
+            subEl.style.width = Math.round(subT.w * S) + "px";
+        }
+
+        function centerCanvasElement(layer) {
+            if (layer === "card") {
+                canvasTransforms.card.x = (1080 - canvasTransforms.card.w) / 2;
+                canvasTransforms.card.y = 540;
+            } else if (layer === "sticker") {
+                canvasTransforms.sticker.x = (1080 - canvasTransforms.sticker.w) / 2;
+                canvasTransforms.sticker.y = 160;
+            } else if (layer === "subs") {
+                canvasTransforms.subs.x = (1080 - canvasTransforms.subs.w) / 2;
+                canvasTransforms.subs.y = 1550;
+            }
+            applyCanvasTransformsDOM();
+            updateCliCommand();
         }
 
         function toggleSafeZones() {
@@ -1785,13 +1965,13 @@ def get_ui_html() -> str:
             const h = canvas.height || 1080;
             if (name === "skribbl") {
                 cropState1 = { x: 495, y: 120, w: 840, h: 660 };
+            } else if (name === "square") {
+                const side = Math.min(w, h) * 0.8;
+                cropState1 = { x: Math.round((w - side)/2), y: Math.round((h - side)/2), w: Math.round(side), h: Math.round(side) };
             } else if (name === "discord") {
                 cropState1 = { x: 15, y: 30, w: 360, h: 390 };
-            } else if (name === "square") {
-                const side = Math.min(w, h) * 0.85;
-                cropState1 = { x: (w - side)/2, y: (h - side)/2, w: side, h: side };
             } else if (name === "full") {
-                cropState1 = { x: 0, y: 0, w, h };
+                cropState1 = { x: 0, y: 0, w: w, h: h };
             }
             updateCropBoxDOM();
             updatePhoneSimulator();
@@ -1829,6 +2009,7 @@ def get_ui_html() -> str:
                     phoneCardSec.style.backgroundImage = `url(${c2.toDataURL("image/jpeg", 0.85)})`;
                 }
             }
+            applyCanvasTransformsDOM();
         }
 
         function updateStickerPreview() {
@@ -1851,7 +2032,6 @@ def get_ui_html() -> str:
             const stk = document.getElementById("stickerSelect").value;
             const stkTime = document.getElementById("stickerTime").value;
             const anim = document.getElementById("subAnimSelect").value;
-            const bleep = document.getElementById("censorBleepSelect").value === "true";
 
             let cmd = `python clipper.py render "${vpath}" --out reel.mp4 --layout ${layout}`;
             if (boxMode === "dual") {
@@ -1866,7 +2046,6 @@ def get_ui_html() -> str:
             if (stk) cmd += ` --sticker ${stk}`;
             if (stkTime) cmd += ` --sticker-time ${stkTime}`;
             if (anim !== "pop") cmd += ` --anim ${anim}`;
-            if (bleep) cmd += ` --censor-bleep`;
             cmd += ` --gpu`;
 
             document.getElementById("cliCommandBox").innerText = cmd;
@@ -1907,14 +2086,16 @@ def get_ui_html() -> str:
                 video: vpath,
                 layout: document.getElementById("layoutSelect").value,
                 box: [Math.round(cropState1.x), Math.round(cropState1.y), Math.round(cropState1.w), Math.round(cropState1.h)],
+                card_pos: [Math.round(canvasTransforms.card.x), Math.round(canvasTransforms.card.y)],
+                card_size: [Math.round(canvasTransforms.card.w), Math.round(canvasTransforms.card.h)],
+                sticker_pos: [Math.round(canvasTransforms.sticker.x), Math.round(canvasTransforms.sticker.y), Math.round(canvasTransforms.sticker.w), Math.round(canvasTransforms.sticker.h)],
                 main_crop: `${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`,
                 sec_crop: `${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`,
                 top_header: document.getElementById("bannerText").value,
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
                 start_time: cutStart,
-                duration: Math.max(1.0, cutEnd - cutStart),
-                sticker_pos_y: stickerPosY
+                duration: Math.max(1.0, cutEnd - cutStart)
             };
 
             try {
@@ -1956,14 +2137,16 @@ def get_ui_html() -> str:
                 video: vpath,
                 layout: document.getElementById("layoutSelect").value,
                 box: [Math.round(cropState1.x), Math.round(cropState1.y), Math.round(cropState1.w), Math.round(cropState1.h)],
+                card_pos: [Math.round(canvasTransforms.card.x), Math.round(canvasTransforms.card.y)],
+                card_size: [Math.round(canvasTransforms.card.w), Math.round(canvasTransforms.card.h)],
+                sticker_pos: [Math.round(canvasTransforms.sticker.x), Math.round(canvasTransforms.sticker.y), Math.round(canvasTransforms.sticker.w), Math.round(canvasTransforms.sticker.h)],
                 main_crop: `${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`,
                 sec_crop: `${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`,
                 top_header: document.getElementById("bannerText").value,
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
                 start_time: cutStart,
-                duration: Math.max(1.0, cutEnd - cutStart),
-                sticker_pos_y: stickerPosY
+                duration: Math.max(1.0, cutEnd - cutStart)
             };
 
             try {
@@ -2009,6 +2192,9 @@ def get_ui_html() -> str:
                 video: vpath,
                 layout: document.getElementById("layoutSelect").value,
                 box: [Math.round(cropState1.x), Math.round(cropState1.y), Math.round(cropState1.w), Math.round(cropState1.h)],
+                card_pos: [Math.round(canvasTransforms.card.x), Math.round(canvasTransforms.card.y)],
+                card_size: [Math.round(canvasTransforms.card.w), Math.round(canvasTransforms.card.h)],
+                sticker_pos: [Math.round(canvasTransforms.sticker.x), Math.round(canvasTransforms.sticker.y), Math.round(canvasTransforms.sticker.w), Math.round(canvasTransforms.sticker.h)],
                 main_crop: `${Math.round(cropState1.w)}:${Math.round(cropState1.h)}:${Math.round(cropState1.x)}:${Math.round(cropState1.y)}`,
                 sec_crop: `${Math.round(cropState2.w)}:${Math.round(cropState2.h)}:${Math.round(cropState2.x)}:${Math.round(cropState2.y)}`,
                 cut_str: `${formatTime(cutStart)}-${formatTime(cutEnd)}`,
@@ -2018,7 +2204,6 @@ def get_ui_html() -> str:
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
                 sticker_time: document.getElementById("stickerTime").value ? document.getElementById("stickerTime").value.split("-").map(Number) : null,
-                sticker_pos_y: stickerPosY,
                 status: "Queued"
             };
 

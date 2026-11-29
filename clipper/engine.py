@@ -94,9 +94,12 @@ def render_reel(
     sec_pos: tuple = (320, 1080),
     sec_bg_box: tuple = (305, 1065, 470, 510),
     content_box: tuple = None,  # (x, y, w, h) for ambient_card / custom crop
+    card_pos: tuple = None,     # (x, y) on 1080x1920 canvas
+    card_size: tuple = None,    # (w, h) on 1080x1920 canvas
     top_header: str = None,
     banner_color: tuple = None,
     sticker_path: str = None,
+    sticker_pos: tuple = None,  # (x, y, w, h) on 1080x1920 canvas
     sticker_time: tuple = None,  # (start_t, end_t) for dynamic popping stickers
     sticker_pos_y: int = 160,
     zoom_window: tuple = None,   # (start_t, end_t, crop_str) e.g. (23.0, 26.0, "450:800:650:120")
@@ -279,15 +282,25 @@ def render_reel(
             if content_box:
                 cx, cy, cw, ch = content_box
                 crop_expr = f"{cw}:{ch}:{cx}:{cy}"
-                card_w = min(1040, CANVAS_WIDTH - 40)
-                card_h = int(ch * (card_w / cw))
+                if card_size:
+                    card_w, card_h = card_size
+                else:
+                    card_w = min(1040, CANVAS_WIDTH - 40)
+                    card_h = int(ch * (card_w / cw))
             else:
                 crop_expr = main_crop if main_crop != "640:480:320:160" else "840:660:495:120"
-                card_w = 1040
-                card_h = 817
+                if card_size:
+                    card_w, card_h = card_size
+                else:
+                    card_w = 1040
+                    card_h = 817
 
-            card_x = (CANVAS_WIDTH - card_w) // 2
-            card_y = main_pos[1] if main_pos != (140, 450) else 550
+            if card_pos:
+                card_x, card_y = card_pos
+            else:
+                card_x = (CANVAS_WIDTH - card_w) // 2
+                card_y = main_pos[1] if main_pos != (140, 450) else 550
+
             card_box = (card_x, card_y, card_w, card_h)
 
             template_png = os.path.join(temp_dir, "temp_ambient_card_template.png")
@@ -296,7 +309,8 @@ def render_reel(
                 top_title=top_header,
                 banner_color=banner_color or (245, 120, 20, 255),
                 card_box=card_box,
-                sticker_path=sticker_path if not sticker_time else None
+                sticker_path=sticker_path if not sticker_time else None,
+                sticker_pos=sticker_pos
             )
             extra_inputs.extend(["-loop", "1", "-i", template_png])
 
@@ -311,14 +325,17 @@ def render_reel(
             next_in_idx = 2
 
             if has_timed_sticker:
-                stk_360 = os.path.join(temp_dir, "temp_sticker_360.png")
-                create_rounded_sticker_image(sticker_path, stk_360, size=(360, 360))
-                extra_inputs.extend(["-i", stk_360])
+                stk_w = sticker_pos[2] if (sticker_pos and len(sticker_pos) > 2) else 360
+                stk_h = sticker_pos[3] if (sticker_pos and len(sticker_pos) > 3) else 360
+                stk_x = sticker_pos[0] if sticker_pos else (CANVAS_WIDTH - stk_w) // 2
+                stk_y = sticker_pos[1] if sticker_pos else sticker_pos_y
+
+                stk_custom = os.path.join(temp_dir, "temp_sticker_custom.png")
+                create_rounded_sticker_image(sticker_path, stk_custom, size=(stk_w, stk_h))
+                extra_inputs.extend(["-i", stk_custom])
                 timed_in_idx = next_in_idx
                 next_in_idx += 1
                 o_start, o_end = sticker_time
-                stk_x = (CANVAS_WIDTH - 360) // 2
-                stk_y = sticker_pos_y
                 fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay={stk_x}:{stk_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
                 curr_v = "[v_pop]"
 

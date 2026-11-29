@@ -57,6 +57,8 @@ SFX_REGISTRY = {
     "metal_pipe": os.path.join(SFX_DIR, "metal_pipe.mp3"),
     "bruh": os.path.join(SFX_DIR, "bruh.mp3"),
     "what": os.path.join(SFX_DIR, "what.mp3"),
+    "bleep": os.path.join(SFX_DIR, "bleep.mp3"),
+    "censor_bleep": os.path.join(SFX_DIR, "bleep.mp3"),
 }
 
 def resolve_sfx_path(name: str) -> str:
@@ -90,6 +92,12 @@ def is_amf_available() -> bool:
         return "h264_amf" in res.stdout
     except Exception:
         return False
+
+def get_hwaccel_args(prefer_gpu: bool = True) -> list:
+    """Return hardware decode acceleration input flags (AMD VCN via d3d11va on Windows)."""
+    if prefer_gpu and is_amf_available():
+        return ["-hwaccel", "d3d11va"]
+    return []
 
 def get_best_encoder(prefer_gpu: bool = True) -> tuple:
     """

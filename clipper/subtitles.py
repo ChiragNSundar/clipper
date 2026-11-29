@@ -5,11 +5,13 @@ from .config import (
     DEFAULT_SHADOW, CENSOR_DICT, SLANG_CORRECTIONS
 )
 
+COLOR_ALERT_RED = "&H000022FF&"
+
 EMOJI_REGEX = re.compile(
     r"[\U00010000-\U0010ffff]|[\u2600-\u27ff]|[\u2300-\u23ff]|[\u2b50-\u2b55]|[\u200d\ufe0f]"
 )
 
-def censor_text(text: str) -> str:
+def censor_text(text: str, highlight_red: bool = False) -> str:
     """Mask vulgarity with first letter, last letter, and asterisks."""
     words = text.split()
     censored = []
@@ -17,10 +19,47 @@ def censor_text(text: str) -> str:
         clean = w.strip(".,?!\"'():;~[]")
         upper = clean.upper()
         if upper in CENSOR_DICT:
-            censored.append(w.replace(clean, CENSOR_DICT[upper]))
+            masked = w.replace(clean, CENSOR_DICT[upper])
+            if highlight_red:
+                masked = f"{{\\c{COLOR_ALERT_RED}\\b1}}{masked}{{\\c{COLOR_WHITE}\\b0}}"
+            censored.append(masked)
         else:
             censored.append(w)
     return " ".join(censored)
+
+def extract_censor_bleep_cues(events: list, default_vol: float = 0.5) -> list:
+    """Scan transcript events for vulgarity and return (timestamp, 'bleep', volume) SFX cues."""
+    cues = []
+    for ev in events:
+        if isinstance(ev, dict):
+            start = ev["start"]
+            text = ev["text"]
+        else:
+            start = ev[0]
+            text = ev[2]
+        words = text.split()
+        for w in words:
+            clean = w.strip(".,?!\"'():;~[]").upper()
+            if clean in CENSOR_DICT:
+                cues.append((float(start), "bleep", float(default_vol)))
+                break
+    return cues
+
+def get_animation_tags(anim_type: str = "pop", is_punchline: bool = False) -> str:
+    """Return ASS animation override tags for dynamic kinetic subtitle entry."""
+    if is_punchline:
+        # Punchline shake + scale bounce
+        return r"{\t(0,50,\fscx130\fscy130\frz4)\t(50,100,\frz-4)\t(100,150,\frz2)\t(150,200,\frz0\fscx100\fscy100)}"
+    if anim_type == "pop":
+        # Rapid kinetic scale pop
+        return r"{\t(0,60,\fscx125\fscy125)\t(60,140,\fscx100\fscy100)}"
+    elif anim_type == "bounce":
+        # Elastic rubber-band bounce
+        return r"{\t(0,70,\fscx135\fscy135)\t(70,130,\fscx92\fscy92)\t(130,190,\fscx100\fscy100)}"
+    elif anim_type == "shake":
+        # High energy screen-shake wobble
+        return r"{\t(0,40,\frz3)\t(40,80,\frz-3)\t(80,120,\frz2)\t(120,160,\frz-2)\t(160,200,\frz0)}"
+    return ""
 
 def correct_slang(text: str) -> str:
     """Apply regional and gaming slang phonetic corrections."""
@@ -50,12 +89,13 @@ def build_ass_script(
     events: list,
     out_path: str,
     margin_v: int = 260,
-    font_size: int = DEFAULT_FONT_SIZE
+    font_size: int = DEFAULT_FONT_SIZE,
+    anim_type: str = "pop",
+    highlight_censored: bool = False
 ) -> str:
     """
-    Build a complete ASS subtitle file.
-    Each event in events:
-        dict(start=..., end=..., text=..., highlight_idx=...) or (start, end, text)
+    Build a complete ASS subtitle file with dynamic kinetic animations.
+    Supports kinetic pop, bounce, screen-shake punchlines, and emoji fallbacks.
     """
     header = f"""[Script Info]
 Title: Universal Reel Subtitles
@@ -84,32 +124,34 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             text = ev["text"]
             highlight = ev.get("highlight", None)
             style_name = ev.get("style", "Default")
+            ev_anim = ev.get("anim", anim_type)
         else:
             start, end, text = ev[0], ev[1], ev[2]
             highlight = None
+            ev_anim = anim_type
             if len(ev) > 3:
                 style_name = ev[3]
 
-        text = censor_text(text)
+        text = censor_text(text, highlight_red=highlight_censored)
         text = correct_slang(text)
+
+        anim_prefix = get_animation_tags(ev_anim, is_punchline=(style_name == "Punchline"))
 
         # Handle active word pop highlight if specified
         if highlight:
-            # highlight is the active word to pop
             words = text.split()
             formatted_words = []
             for w in words:
                 if highlight.upper() in w.upper():
-                    formatted_words.append(f"{{\\fscx115\\fscy115\\c{COLOR_YELLOW_POP}}}{w}{{\\fscx100\\fscy100\\c{COLOR_WHITE}}}")
+                    formatted_words.append(f"{{\\fscx120\\fscy120\\c{COLOR_YELLOW_POP}}}{w}{{\\fscx100\\fscy100\\c{COLOR_WHITE}}}")
                 else:
                     formatted_words.append(w)
-            body = " ".join(formatted_words)
+            body = anim_prefix + " ".join(formatted_words)
         else:
-            # If text already contains ASS formatting, keep it, otherwise default styling
             if "\\c&H" not in text and "\\fscx" not in text:
-                body = f"{{\\fscx115\\fscy115\\c{COLOR_YELLOW_POP}}}{text}{{\\fscx100\\fscy100\\c{COLOR_WHITE}}}"
+                body = f"{anim_prefix}{{\\c{COLOR_YELLOW_POP}}}{text}{{\\c{COLOR_WHITE}}}"
             else:
-                body = text
+                body = f"{anim_prefix}{text}"
 
         body = format_emoji_text(body)
         start_ts = format_timestamp(start)

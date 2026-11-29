@@ -1,6 +1,8 @@
 import os
+import subprocess
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from .config import CANVAS_WIDTH, CANVAS_HEIGHT, DEFAULT_FONT
+from .config import CANVAS_WIDTH, CANVAS_HEIGHT, DEFAULT_FONT, FFMPEG
 
 def create_banner_and_sticker_template(
     out_path: str,
@@ -263,4 +265,105 @@ def create_discord_game_template(
 
     overlay.save(out_path)
     return out_path
+
+def detect_discord_speaker_crop(
+    image_or_path,
+    search_region: tuple = (0, 0, 720, 1080),
+    crop_size: tuple = (360, 390),
+    fallback_crop: str = "360:390:15:30"
+) -> str:
+    """
+    Detect the active speaking Discord user (green outline #43B581 / #57F287)
+    and compute an optimal crop string 'w:h:x:y' centered on that speaker.
+    """
+    try:
+        if isinstance(image_or_path, str):
+            img = Image.open(image_or_path).convert("RGB")
+        else:
+            img = image_or_path.convert("RGB")
+
+        orig_w, orig_h = img.size
+        sx1, sy1, sx2, sy2 = search_region
+        sx2 = min(sx2, orig_w)
+        sy2 = min(sy2, orig_h)
+
+        cropped_region = img.crop((sx1, sy1, sx2, sy2))
+        arr = np.array(cropped_region)
+
+        r = arr[:, :, 0].astype(int)
+        g = arr[:, :, 1].astype(int)
+        b = arr[:, :, 2].astype(int)
+
+        # Discord green speaking ring mask: G >= 110, G dominant over R & B
+        mask = (g >= 110) & (g > r * 1.35) & (g > b * 1.25) & (r < 185) & (b < 195)
+        ys, xs = np.where(mask)
+
+        if len(xs) < 25:
+            return fallback_crop
+
+        # Group vertical clusters into separate speakers
+        points = sorted(zip(xs, ys), key=lambda p: p[1])
+        clusters = []
+        for p in points:
+            if not clusters or abs(p[1] - clusters[-1][-1][1]) > 55:
+                clusters.append([p])
+            else:
+                clusters[-1].append(p)
+
+        # Find largest cluster of green pixels (most prominent active speaker ring)
+        best_cluster = max(clusters, key=len)
+        if len(best_cluster) < 25:
+            return fallback_crop
+
+        c_xs = [pt[0] for pt in best_cluster]
+        c_ys = [pt[1] for pt in best_cluster]
+        cx = int(np.mean(c_xs)) + sx1
+        cy = int(np.mean(c_ys)) + sy1
+
+        cw, ch = crop_size
+        crop_x = max(0, min(orig_w - cw, cx - cw // 3))  # slightly bias right to capture username
+        crop_y = max(0, min(orig_h - ch, cy - ch // 2))
+
+        return f"{cw}:{ch}:{crop_x}:{crop_y}"
+    except Exception as e:
+        print(f"[Clipper Warning] Speaker detection fallback: {e}")
+        return fallback_crop
+
+def auto_detect_discord_crop_from_video(
+    video_path: str,
+    start_time: float = 0.0,
+    sample_count: int = 5,
+    fallback_crop: str = "360:390:15:30"
+) -> str:
+    """
+    Sample video frames across a clip to detect active speaking Discord avatar ring,
+    returning the most confident crop string.
+    """
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        detected_crops = {}
+        for i in range(sample_count):
+            t = (start_time or 0.0) + (i * 1.5) + 0.5
+            out_img = os.path.join(tmp_dir, f"frame_{i}.jpg")
+            cmd = [
+                FFMPEG, "-y",
+                "-ss", str(t),
+                "-i", video_path,
+                "-vframes", "1",
+                "-q:v", "2",
+                out_img
+            ]
+            res = subprocess.run(cmd, capture_output=True)
+            if res.returncode == 0 and os.path.exists(out_img):
+                crop_res = detect_discord_speaker_crop(out_img, fallback_crop=fallback_crop)
+                if crop_res != fallback_crop:
+                    detected_crops[crop_res] = detected_crops.get(crop_res, 0) + 1
+
+        if detected_crops:
+            # Return most frequent active speaker crop
+            best_crop = max(detected_crops.items(), key=lambda item: item[1])[0]
+            print(f"[Clipper Smart Tracker] Detected active Discord speaker: {best_crop}")
+            return best_crop
+
+    return fallback_crop
 

@@ -18,6 +18,8 @@ from clipper import (
     build_ass_script,
     is_amf_available,
     resolve_sfx_path,
+    extract_censor_bleep_cues,
+    run_ui,
     CANVAS_WIDTH,
     CANVAS_HEIGHT
 )
@@ -200,16 +202,20 @@ def main():
     p_trans.add_argument("--out", "-o", default="subtitles.ass", help="Output .ass path")
     p_trans.add_argument("--model", "-m", default="base", help="Whisper model (base, small, medium)")
     p_trans.add_argument("--margin-v", type=int, default=260, help="Bottom vertical margin in pixels")
+    p_trans.add_argument("--anim", choices=["pop", "bounce", "shake", "none"], default="pop", help="Kinetic subtitle animation style (default: pop)")
+    p_trans.add_argument("--censor-style", action="store_true", help="Highlight masked vulgarities in alert red")
 
     # 3. render command
     p_render = subparsers.add_parser("render", help="Render video into 9:16 vertical Reel")
     p_render.add_argument("input", help="Input video path or YouTube URL")
     p_render.add_argument("--out", "-o", required=True, help="Output reel .mp4 path")
-    p_render.add_argument("--layout", "-l", choices=["center", "ambient", "ambient_card", "card", "split", "discord_game"], default="center", help="Layout style")
+    p_render.add_argument("--layout", "-l", choices=["center", "ambient", "ambient_card", "card", "split", "discord_game", "auto_discord"], default="center", help="Layout style")
     p_render.add_argument("--cut", "-c", help="Cut time slice e.g. 0:15-0:45 or multi-cut 0:23-0:35,0:56-1:19")
     p_render.add_argument("--box", help="Content bounding box for ambient_card layout: 'x,y,w,h' (e.g. 495,120,840,660)")
     p_render.add_argument("--subs", "-s", help="Path to existing .ass subtitle file")
     p_render.add_argument("--auto-subs", action="store_true", help="Auto-transcribe and burn subtitles")
+    p_render.add_argument("--anim", choices=["pop", "bounce", "shake", "none"], default="pop", help="Subtitle animation style when auto-subs is enabled")
+    p_render.add_argument("--censor-bleep", action="store_true", help="Auto-inject bleep sound effects on masked vulgarities")
     p_render.add_argument("--top-header", help="Text for top header banner")
     p_render.add_argument("--banner-color", help="Hex or RGB color for header banner (e.g. '#F57814' or '245,120,20')")
     p_render.add_argument("--sticker", help="Path or registered name of sticker image (e.g. modi, bonnie, mustang)")
@@ -229,7 +235,7 @@ def main():
     p_prev = subparsers.add_parser("preview", help="Generate 3 snapshot preview frames in under 1 second to inspect framing")
     p_prev.add_argument("input", help="Input video path or YouTube URL")
     p_prev.add_argument("--out", "-o", default="preview.mp4", help="Base name or output reel path")
-    p_prev.add_argument("--layout", "-l", choices=["center", "ambient", "ambient_card", "card", "split", "discord_game"], default="center")
+    p_prev.add_argument("--layout", "-l", choices=["center", "ambient", "ambient_card", "card", "split", "discord_game", "auto_discord"], default="center")
     p_prev.add_argument("--cut", "-c", help="Cut time slice e.g. 0:15-0:45")
     p_prev.add_argument("--box", help="Content bounding box 'x,y,w,h'")
     p_prev.add_argument("--top-header", help="Text for top header banner")
@@ -242,6 +248,12 @@ def main():
     # 5. batch command
     p_batch = subparsers.add_parser("batch", help="Batch render reels from a JSON configuration file")
     p_batch.add_argument("config", help="Path to JSON batch config file")
+
+    # 6. ui command
+    p_ui = subparsers.add_parser("ui", help="Launch interactive local visual web studio (scrubber, box cropper, live 9:16 simulator)")
+    p_ui.add_argument("--port", "-p", type=int, default=8080, help="Port to run web server on (default: 8080)")
+    p_ui.add_argument("--host", default="127.0.0.1", help="Host address (default: 127.0.0.1)")
+    p_ui.add_argument("--no-browser", action="store_true", help="Do not automatically open browser on launch")
 
     args = parser.parse_args()
 
@@ -266,7 +278,13 @@ def main():
             extract_audio(args.input, audio_tmp)
             print(f"[Clipper] Transcribing with Whisper '{args.model}' + Regional Slang Glossary...")
             chunks = transcribe_audio(audio_tmp, model_name=args.model)
-            build_ass_script(chunks, args.out, margin_v=args.margin_v)
+            build_ass_script(
+                chunks,
+                args.out,
+                margin_v=args.margin_v,
+                anim_type=getattr(args, "anim", "pop"),
+                highlight_censored=getattr(args, "censor_style", False)
+            )
             print(f"[Clipper Success] Saved subtitles to {args.out}")
 
     elif args.command in ("render", "preview"):
@@ -291,7 +309,12 @@ def main():
                 extract_audio(args.input, audio_tmp)
                 chunks = transcribe_audio(audio_tmp, model_name="base")
                 sub_file = os.path.join(temp_dir, "temp_auto_subs.ass")
-                build_ass_script(chunks, sub_file, margin_v=260)
+                anim_style = getattr(args, "anim", "pop")
+                build_ass_script(chunks, sub_file, margin_v=260, anim_type=anim_style)
+                if getattr(args, "censor_bleep", False):
+                    bleep_cues = extract_censor_bleep_cues(chunks)
+                    if bleep_cues:
+                        sfx_c = (sfx_c or []) + bleep_cues
 
             result = render_reel(
                 input_video=args.input,
@@ -321,6 +344,9 @@ def main():
                 for p in result:
                     print(f"   file:///{p.replace(os.sep, '/')}")
                 print()
+
+    elif args.command == "ui":
+        run_ui(port=args.port, host=args.host, open_browser=not args.no_browser)
 
 if __name__ == "__main__":
     main()

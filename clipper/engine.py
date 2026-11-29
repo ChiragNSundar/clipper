@@ -14,6 +14,7 @@ from .layouts import (
     create_discord_game_template
 )
 from .subtitles import build_ass_script
+from .effects import build_punch_zoom_filter, build_progress_bar_filter
 
 def probe_video(video_path: str) -> dict:
     """Probe video file and return stream details."""
@@ -102,7 +103,15 @@ def render_reel(
     sticker_pos: tuple = None,  # (x, y, w, h) on 1080x1920 canvas
     sticker_time: tuple = None,  # (start_t, end_t) for dynamic popping stickers
     sticker_pos_y: int = 160,
+    sub_text: str = None,        # Custom subtitle text string (burned directly if no ass file)
+    sub_anim: str = "pop",       # Subtitle animation style
+    inject_emojis: bool = False, # Inject contextual emojis into subtitles
+    pacing_mode: str = "phrases",# Subtitle pacing: phrases, words, rapid, chunks
+    margin_v: int = 260,         # Subtitle bottom vertical margin
     zoom_window: tuple = None,   # (start_t, end_t, crop_str) e.g. (23.0, 26.0, "450:800:650:120")
+    punch_cues: list = None,     # list of (start_t, end_t, zoom_factor) for punch-in keyframes
+    progress_bar: bool = False,  # Animated bottom progress bar across clip duration
+    progress_bar_color: str = "0xff5e00@1.0", # Color of animated progress bar
     sfx_cues: list = None,       # list of (timestamp_sec, sfx_name_or_path, volume)
     prefer_gpu: bool = True,     # Enable AMD GPU AMF hardware encoder
     preview_mode: bool = False,  # Generate preview snapshot frames instead of full render
@@ -237,6 +246,11 @@ def render_reel(
                 fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay=(W-w)/2:{sticker_pos_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
                 curr_v = "[v_pop]"
 
+            if progress_bar:
+                eff_dur = float(duration) if duration else 30.0
+                fc_parts.append(f";{curr_v}{build_progress_bar_filter(eff_dur, height=8, color=progress_bar_color)}[v_pb]")
+                curr_v = "[v_pb]"
+
             if safe_ass:
                 fc_parts.append(f";{curr_v}subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
@@ -314,10 +328,15 @@ def render_reel(
             )
             extra_inputs.extend(["-loop", "1", "-i", template_png])
 
+            if punch_cues:
+                fg_filter = f"[0:v]crop={crop_expr},{build_punch_zoom_filter(card_w, card_h, punch_cues)},setsar=1[fg];"
+            else:
+                fg_filter = f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,setsar=1[fg];"
+
             fc_parts = [
                 f"[0:v]scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:force_original_aspect_ratio=increase,"
                 f"crop={CANVAS_WIDTH}:{CANVAS_HEIGHT},boxblur=25:5,drawbox=c=black@0.4:w={CANVAS_WIDTH}:h={CANVAS_HEIGHT}:t=fill,setsar=1[bg];",
-                f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,setsar=1[fg];",
+                fg_filter,
                 f"[bg][fg]overlay={card_x}:{card_y}[v_game];",
                 f"[v_game][1:v]overlay=0:0:shortest=1[v_tmpl]"
             ]
@@ -338,6 +357,11 @@ def render_reel(
                 o_start, o_end = sticker_time
                 fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay={stk_x}:{stk_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
                 curr_v = "[v_pop]"
+
+            if progress_bar:
+                eff_dur = float(duration) if duration else 30.0
+                fc_parts.append(f";{curr_v}{build_progress_bar_filter(eff_dur, height=8, color=progress_bar_color)}[v_pb]")
+                curr_v = "[v_pb]"
 
             if safe_ass:
                 fc_parts.append(f";{curr_v}subtitles='{safe_ass}',setsar=1,fps=60[v_out]")

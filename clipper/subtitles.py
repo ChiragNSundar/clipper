@@ -4,6 +4,7 @@ from .config import (
     DEFAULT_FONT, EMOJI_FONT, DEFAULT_FONT_SIZE, DEFAULT_OUTLINE,
     DEFAULT_SHADOW, CENSOR_DICT, SLANG_CORRECTIONS
 )
+from .emojis import build_kinetic_ass_dialogues, find_keyword_emoji
 
 COLOR_ALERT_RED = "&H000022FF&"
 
@@ -91,7 +92,9 @@ def build_ass_script(
     margin_v: int = 260,
     font_size: int = DEFAULT_FONT_SIZE,
     anim_type: str = "pop",
-    highlight_censored: bool = False
+    highlight_censored: bool = False,
+    inject_emojis: bool = False,
+    pacing_mode: str = "phrases"
 ) -> str:
     """
     Build a complete ASS subtitle file with dynamic kinetic animations.
@@ -115,8 +118,17 @@ Style: Accent,{DEFAULT_FONT},{font_size + 12},&H0014B4FF,&H000000FF,{COLOR_BLACK
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    dialogue_lines = []
-    for ev in events:
+    if inject_emojis or anim_type in ("hormozi", "mrbeast") or pacing_mode == "single_word":
+        dialogue_lines = build_kinetic_ass_dialogues(
+            events,
+            anim_style=anim_type,
+            inject_emojis=inject_emojis,
+            pacing_mode=pacing_mode,
+            margin_v=margin_v
+        )
+    else:
+        dialogue_lines = []
+        for ev in events:
         style_name = "Default"
         if isinstance(ev, dict):
             start = ev["start"]

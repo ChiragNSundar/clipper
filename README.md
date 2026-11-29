@@ -108,6 +108,56 @@ python clipper.py render "gameplay.mp4" \
   --auto-subs
 ```
 
+#### Layout Mode D: `ambient_card` (Mobile-Optimized Content Card + Ambient Blur)
+Perfect for desktop games, Skribbl, GeoGuessr, or web browsers. Eliminates wide letterboxing by focusing on the game canvas with a crisp rounded border card, proportional background blur, and dedicated space for header banners, popping stickers, and subtitles:
+```bash
+python clipper.py render "stream.mp4" \
+  --out "reels/skribbl_reel.mp4" \
+  --layout ambient_card \
+  --cut 1:31:49-1:32:22 \
+  --box 495,120,840,660 \
+  --top-header "SACHHA SANATANI" \
+  --banner-color "#F57814" \
+  --sticker "modi" \
+  --sticker-time 25.8-33.0 \
+  --sfx "25.8:vine_boom:1.0" \
+  --subs "subtitles.ass" \
+  --gpu
+```
+
+---
+
+### 4. Fast Snapshot Preview Mode (`preview`)
+Preview the exact visual framing, card bounding box, top banner, sticker placement, and subtitles in **< 1.5 seconds** without rendering the entire video:
+```bash
+python clipper.py preview "stream.mp4" \
+  --out "reels/test_preview.mp4" \
+  --layout ambient_card \
+  --box 495,120,840,660 \
+  --top-header "SACHHA SANATANI" \
+  --sticker "modi" \
+  --times "2.0,15.0,26.5"
+```
+
+---
+
+### 5. AMD GPU Acceleration (`--gpu` / `--no-gpu`)
+The engine automatically detects AMD Radeon GPUs (via FFmpeg AMF `h264_amf`) and accelerates rendering by **5× to 10×** compared to CPU encoding:
+- Enabled by default when an AMD GPU is detected.
+- Guarantees strict mobile aspect ratio (`setsar=1`, SAR 1:1, DAR 9:16) with zero horizontal stretching on Instagram/TikTok.
+- Use `--no-gpu` if you wish to force CPU `libx264`.
+
+---
+
+### 6. Named Meme SFX Soundboard (`--sfx`)
+Add synchronized sound effects by name directly from the CLI or batch config:
+```bash
+python clipper.py render "stream.mp4" --out "reels/punchline.mp4" \
+  --cut 0:10-0:40 \
+  --sfx "7.5:vine_boom:0.8,25.8:vine_boom:1.0,30.0:chicken:0.75"
+```
+Registered sounds: `vine_boom`, `chicken`, `metal_pipe`, `bruh`, `what` (or pass custom audio file paths).
+
 #### Layout Mode C: `ambient` (Blurred Background + 16:9 Letterbox)
 Best for widescreen comedy, podcasts, or two-person interviews spanning 16:9:
 ```bash

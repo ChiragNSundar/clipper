@@ -69,20 +69,26 @@ PlayResY: 1920
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Default,{DEFAULT_FONT},{font_size},{COLOR_WHITE},&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE},{DEFAULT_SHADOW},2,40,40,{margin_v},1
+Style: Punchline,{DEFAULT_FONT},{font_size + 8},{COLOR_YELLOW_POP},&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE + 1},{DEFAULT_SHADOW + 1},2,40,40,{margin_v},1
+Style: Accent,{DEFAULT_FONT},{font_size + 12},&H0014B4FF,&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE + 2},{DEFAULT_SHADOW + 2},2,40,40,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     dialogue_lines = []
     for ev in events:
+        style_name = "Default"
         if isinstance(ev, dict):
             start = ev["start"]
             end = ev["end"]
             text = ev["text"]
             highlight = ev.get("highlight", None)
+            style_name = ev.get("style", "Default")
         else:
             start, end, text = ev[0], ev[1], ev[2]
             highlight = None
+            if len(ev) > 3:
+                style_name = ev[3]
 
         text = censor_text(text)
         text = correct_slang(text)
@@ -108,7 +114,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         body = format_emoji_text(body)
         start_ts = format_timestamp(start)
         end_ts = format_timestamp(end)
-        dialogue_lines.append(f"Dialogue: 0,{start_ts},{end_ts},Default,,0,0,{margin_v},,{body}")
+        dialogue_lines.append(f"Dialogue: 0,{start_ts},{end_ts},{style_name},,0,0,{margin_v},,{body}")
 
     full_content = header + "\n".join(dialogue_lines) + "\n"
     with open(out_path, "w", encoding="utf-8") as f:

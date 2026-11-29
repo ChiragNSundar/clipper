@@ -2,6 +2,7 @@
 """
 Universal Clipper CLI
 Unified toolkit for clipping, transcribing, and rendering 9:16 vertical reels.
+Includes AMD AMF GPU hardware acceleration, fast preview snapshots, and flexible card layouts.
 """
 
 import os
@@ -15,6 +16,8 @@ from clipper import (
     extract_audio,
     transcribe_audio,
     build_ass_script,
+    is_amf_available,
+    resolve_sfx_path,
     CANVAS_WIDTH,
     CANVAS_HEIGHT
 )
@@ -68,8 +71,39 @@ def parse_zoom(z_str: str):
     st, en = time_part.split("-")
     return (float(st), float(en), crop_part)
 
+def parse_box(box_str: str):
+    """Parse bounding box 'x,y,w,h' into tuple (x, y, w, h)."""
+    if not box_str:
+        return None
+    p = [int(v.strip()) for v in box_str.split(",")]
+    if len(p) == 4:
+        return (p[0], p[1], p[2], p[3])
+    raise ValueError(f"Invalid box format '{box_str}'. Expected 'x,y,w,h' (e.g. 495,120,840,660)")
+
+def parse_color(color_str: str):
+    """Parse color string into RGBA tuple."""
+    if not color_str:
+        return None
+    clean = color_str.strip().lstrip("#")
+    if len(clean) == 6:
+        r = int(clean[0:2], 16)
+        g = int(clean[2:4], 16)
+        b = int(clean[4:6], 16)
+        return (r, g, b, 255)
+    elif "," in color_str:
+        p = [int(v.strip()) for v in color_str.split(",")]
+        if len(p) == 3:
+            return (p[0], p[1], p[2], 255)
+        elif len(p) == 4:
+            return (p[0], p[1], p[2], p[3])
+    return None
+
 def parse_sfx_cues(sfx_str: str):
-    """Parse comma-separated SFX cues like '8.0:sfx/vine_boom.mp3:0.4,23.0:sfx/vine_boom.mp3:0.45'."""
+    """
+    Parse comma-separated SFX cues like:
+    '8.0:vine_boom:0.4,25.8:vine_boom:1.0,30.0:chicken:0.75'
+    Automatically resolves registered sound effect names.
+    """
     if not sfx_str:
         return None
     cues = []
@@ -77,10 +111,16 @@ def parse_sfx_cues(sfx_str: str):
         p = item.strip().split(":")
         if len(p) >= 2:
             t = float(p[0])
-            path = p[1]
+            sound_name = p[1].strip()
             vol = float(p[2]) if len(p) > 2 else 0.4
-            cues.append((t, path, vol))
+            cues.append((t, sound_name, vol))
     return cues
+
+def parse_preview_times(pt_str: str):
+    """Parse comma-separated preview timestamps '2.0,15.0,26.5'."""
+    if not pt_str:
+        return None
+    return [float(v.strip()) for v in pt_str.split(",")]
 
 def run_batch_file(config_path: str):
     """Process a batch of reels defined in a JSON file."""
@@ -92,31 +132,57 @@ def run_batch_file(config_path: str):
 
     print(f"\n[Clipper Batch] Found {len(reels_data)} reels to render from {config_path}...\n")
     for idx, r in enumerate(reels_data, 1):
-        print(f"🎬 Processing Reel {idx}/{len(reels_data)}: {r.get('name', f'Reel {idx}')}")
-        inp = r["input"]
-        out = r["out"]
+        print(f"🎬 Processing Reel {idx}/{len(reels_data)}: {r.get('title', r.get('name', f'Reel {idx}'))}")
+        inp = r.get("source", r.get("input"))
+        out = r.get("out")
         layout = r.get("layout", "center")
         cut = r.get("cut", None)
         subs = r.get("subs", None)
-        header = r.get("top_header", None)
+        header = r.get("top_header", r.get("top_banner", None))
+        b_color = parse_color(r.get("banner_color", None))
         sticker = r.get("sticker", None)
-        s_time = parse_sticker_time(r.get("sticker_time", None))
+        s_time = None
+        if isinstance(sticker, dict):
+            s_time = parse_sticker_time(sticker.get("time", None))
+            sticker = sticker.get("name", None)
+        elif r.get("sticker_time"):
+            s_time = parse_sticker_time(r.get("sticker_time"))
+
+        c_box = parse_box(r.get("box")) if r.get("box") else None
+
+        sfx_raw = r.get("sfx")
+        if isinstance(sfx_raw, list):
+            sfx_c = []
+            for item in sfx_raw:
+                if isinstance(item, dict):
+                    sfx_c.append((float(item["time"]), item["sound"], float(item.get("vol", 0.5))))
+                elif isinstance(item, (list, tuple)):
+                    sfx_c.append((float(item[0]), item[1], float(item[2]) if len(item) > 2 else 0.5))
+        elif isinstance(sfx_raw, str):
+            sfx_c = parse_sfx_cues(sfx_raw)
+        else:
+            sfx_c = None
 
         cuts = parse_time_slice(cut) if cut else []
         st, dur = cuts[0] if len(cuts) == 1 else (None, None)
         multi_segs = cuts if len(cuts) > 1 else None
+        prefer_gpu = r.get("gpu", True)
 
         render_reel(
             input_video=inp,
             output_video=out,
             layout=layout,
-            ass_subtitle_path=subs,
+            ass_subtitle_path=subs if subs != "auto" else None,
             start_time=st,
             duration=dur,
             segments=multi_segs,
+            content_box=c_box,
             top_header=header,
+            banner_color=b_color,
             sticker_path=sticker,
-            sticker_time=s_time
+            sticker_time=s_time,
+            sfx_cues=sfx_c,
+            prefer_gpu=prefer_gpu
         )
     print("\n🎉 [Clipper Batch] All reels completed successfully!\n")
 
@@ -125,35 +191,55 @@ def main():
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # 1. info command
-    p_info = subparsers.add_parser("info", help="Probe video stream details")
+    p_info = subparsers.add_parser("info", help="Probe video stream details and GPU acceleration")
     p_info.add_argument("input", help="Path to video file")
 
     # 2. transcribe command
     p_trans = subparsers.add_parser("transcribe", help="Extract audio and generate ASS subtitles")
     p_trans.add_argument("input", help="Path to video or audio file")
     p_trans.add_argument("--out", "-o", default="subtitles.ass", help="Output .ass path")
-    p_trans.add_argument("--model", "-m", default="base", help="Whisper model (base, small)")
+    p_trans.add_argument("--model", "-m", default="base", help="Whisper model (base, small, medium)")
     p_trans.add_argument("--margin-v", type=int, default=260, help="Bottom vertical margin in pixels")
 
     # 3. render command
     p_render = subparsers.add_parser("render", help="Render video into 9:16 vertical Reel")
     p_render.add_argument("input", help="Input video path or YouTube URL")
     p_render.add_argument("--out", "-o", required=True, help="Output reel .mp4 path")
-    p_render.add_argument("--layout", "-l", choices=["center", "ambient", "split", "discord_game"], default="center", help="Layout style")
+    p_render.add_argument("--layout", "-l", choices=["center", "ambient", "ambient_card", "card", "split", "discord_game"], default="center", help="Layout style")
     p_render.add_argument("--cut", "-c", help="Cut time slice e.g. 0:15-0:45 or multi-cut 0:23-0:35,0:56-1:19")
+    p_render.add_argument("--box", help="Content bounding box for ambient_card layout: 'x,y,w,h' (e.g. 495,120,840,660)")
     p_render.add_argument("--subs", "-s", help="Path to existing .ass subtitle file")
     p_render.add_argument("--auto-subs", action="store_true", help="Auto-transcribe and burn subtitles")
     p_render.add_argument("--top-header", help="Text for top header banner")
-    p_render.add_argument("--sticker", help="Path to sticker image (e.g. actor portrait, badge)")
-    p_render.add_argument("--sticker-time", help="Time window for popping sticker (e.g. 23.0-27.5)")
+    p_render.add_argument("--banner-color", help="Hex or RGB color for header banner (e.g. '#F57814' or '245,120,20')")
+    p_render.add_argument("--sticker", help="Path or registered name of sticker image (e.g. modi, bonnie, mustang)")
+    p_render.add_argument("--sticker-time", help="Time window for popping sticker (e.g. 25.8-33.0)")
     p_render.add_argument("--main-crop", default="640:480:320:160", help="Crop for main video in split layout (w:h:x:y)")
     p_render.add_argument("--main-scale", default="800:600", help="Scale for main video in split layout (w:h)")
     p_render.add_argument("--sec-crop", default="230:250:0:15", help="Crop for secondary video in split layout (w:h:x:y)")
     p_render.add_argument("--sec-scale", default="440:480", help="Scale for secondary video in split layout (w:h)")
     p_render.add_argument("--zoom", help="Zoom window e.g. '23.0-26.0:450:800:650:120'")
-    p_render.add_argument("--sfx", help="SFX cues e.g. '8.0:sfx/vine_boom.mp3:0.4,23.0:sfx/vine_boom.mp3:0.45'")
+    p_render.add_argument("--sfx", help="SFX cues e.g. '25.8:vine_boom:1.0,30.0:chicken:0.75'")
+    p_render.add_argument("--gpu", dest="gpu", action="store_true", default=True, help="Use AMD AMF GPU hardware encoder (default: enabled)")
+    p_render.add_argument("--no-gpu", dest="gpu", action="store_false", help="Force CPU libx264 software encoder")
+    p_render.add_argument("--preview", action="store_true", help="Generate snapshot preview frames in <1.5s instead of full video")
+    p_render.add_argument("--preview-times", help="Comma-separated timestamps for snapshots (e.g. '2.0,15.0,26.5')")
 
-    # 4. batch command
+    # 4. preview command (dedicated shortcut)
+    p_prev = subparsers.add_parser("preview", help="Generate 3 snapshot preview frames in under 1 second to inspect framing")
+    p_prev.add_argument("input", help="Input video path or YouTube URL")
+    p_prev.add_argument("--out", "-o", default="preview.mp4", help="Base name or output reel path")
+    p_prev.add_argument("--layout", "-l", choices=["center", "ambient", "ambient_card", "card", "split", "discord_game"], default="center")
+    p_prev.add_argument("--cut", "-c", help="Cut time slice e.g. 0:15-0:45")
+    p_prev.add_argument("--box", help="Content bounding box 'x,y,w,h'")
+    p_prev.add_argument("--top-header", help="Text for top header banner")
+    p_prev.add_argument("--banner-color", help="Hex or RGB banner color")
+    p_prev.add_argument("--sticker", help="Sticker image name or path")
+    p_prev.add_argument("--sticker-time", help="Time window for popping sticker (e.g. 25.8-33.0)")
+    p_prev.add_argument("--subs", "-s", help="Path to subtitle file")
+    p_prev.add_argument("--times", help="Comma-separated timestamps for snapshots (e.g. '2.0,15.0,26.5')")
+
+    # 5. batch command
     p_batch = subparsers.add_parser("batch", help="Batch render reels from a JSON configuration file")
     p_batch.add_argument("config", help="Path to JSON batch config file")
 
@@ -161,12 +247,14 @@ def main():
 
     if args.command == "info":
         info = probe_video(args.input)
+        amf_ok = is_amf_available()
         print("\n--- Video Details ---")
-        print(f"File:       {args.input}")
-        print(f"Resolution: {info['width']}x{info['height']}")
-        print(f"Duration:   {info['duration']:.2f}s")
-        print(f"Has Audio:  {info['has_audio']}")
-        print(f"Size:       {info['size_bytes'] / (1024*1024):.2f} MB\n")
+        print(f"File:           {args.input}")
+        print(f"Resolution:     {info['width']}x{info['height']}")
+        print(f"Duration:       {info['duration']:.2f}s")
+        print(f"Has Audio:      {info['has_audio']}")
+        print(f"Size:           {info['size_bytes'] / (1024*1024):.2f} MB")
+        print(f"AMD AMF GPU:    {'AVAILABLE (Hardware Accelerated)' if amf_ok else 'Not Available (Using CPU)'}\n")
 
     elif args.command == "batch":
         run_batch_file(args.config)
@@ -181,18 +269,23 @@ def main():
             build_ass_script(chunks, args.out, margin_v=args.margin_v)
             print(f"[Clipper Success] Saved subtitles to {args.out}")
 
-    elif args.command == "render":
-        cuts = parse_time_slice(args.cut) if args.cut else []
+    elif args.command in ("render", "preview"):
+        is_preview = (args.command == "preview") or getattr(args, "preview", False)
+        cuts = parse_time_slice(args.cut) if getattr(args, "cut", None) else []
         st, dur = cuts[0] if len(cuts) == 1 else (None, None)
         multi_segs = cuts if len(cuts) > 1 else None
 
-        sub_file = args.subs
-        s_time = parse_sticker_time(args.sticker_time)
-        z_win = parse_zoom(args.zoom)
-        sfx_c = parse_sfx_cues(args.sfx)
+        sub_file = getattr(args, "subs", None)
+        s_time = parse_sticker_time(getattr(args, "sticker_time", None))
+        z_win = parse_zoom(getattr(args, "zoom", None))
+        sfx_c = parse_sfx_cues(getattr(args, "sfx", None))
+        c_box = parse_box(getattr(args, "box", None))
+        b_color = parse_color(getattr(args, "banner_color", None))
+        pt_times = parse_preview_times(getattr(args, "preview_times", None) or getattr(args, "times", None))
+        prefer_gpu = getattr(args, "gpu", True)
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            if args.auto_subs and not sub_file:
+            if getattr(args, "auto_subs", False) and not sub_file:
                 audio_tmp = os.path.join(temp_dir, "temp_render_audio.wav")
                 print(f"[Clipper] Auto-transcribing audio from {args.input}...")
                 extract_audio(args.input, audio_tmp)
@@ -200,7 +293,7 @@ def main():
                 sub_file = os.path.join(temp_dir, "temp_auto_subs.ass")
                 build_ass_script(chunks, sub_file, margin_v=260)
 
-            render_reel(
+            result = render_reel(
                 input_video=args.input,
                 output_video=args.out,
                 layout=args.layout,
@@ -208,16 +301,26 @@ def main():
                 start_time=st,
                 duration=dur,
                 segments=multi_segs,
-                main_crop=args.main_crop,
-                main_scale=args.main_scale,
-                sec_crop=args.sec_crop,
-                sec_scale=args.sec_scale,
-                top_header=args.top_header,
-                sticker_path=args.sticker,
+                content_box=c_box,
+                main_crop=getattr(args, "main_crop", "640:480:320:160"),
+                main_scale=getattr(args, "main_scale", "800:600"),
+                sec_crop=getattr(args, "sec_crop", "230:250:0:15"),
+                sec_scale=getattr(args, "sec_scale", "440:480"),
+                top_header=getattr(args, "top_header", None),
+                banner_color=b_color,
+                sticker_path=getattr(args, "sticker", None),
                 sticker_time=s_time,
                 zoom_window=z_win,
-                sfx_cues=sfx_c
+                sfx_cues=sfx_c,
+                prefer_gpu=prefer_gpu,
+                preview_mode=is_preview,
+                preview_times=pt_times
             )
+            if is_preview:
+                print(f"\n✨ [Clipper Preview] Generated snapshot frames:")
+                for p in result:
+                    print(f"   file:///{p.replace(os.sep, '/')}")
+                print()
 
 if __name__ == "__main__":
     main()

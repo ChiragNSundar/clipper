@@ -5,6 +5,7 @@ from .config import CANVAS_WIDTH, CANVAS_HEIGHT, DEFAULT_FONT
 def create_banner_and_sticker_template(
     out_path: str,
     top_title: str = None,
+    banner_color: tuple = (230, 30, 40, 255),
     sticker_path: str = None,
     sticker_pos: tuple = None,
     main_border_box: tuple = None,
@@ -30,7 +31,7 @@ def create_banner_and_sticker_template(
         font_title = None
         for fpath in font_candidates:
             try:
-                font_title = ImageFont.truetype(fpath, 95)
+                font_title = ImageFont.truetype(fpath, 88)
                 break
             except Exception:
                 continue
@@ -42,28 +43,29 @@ def create_banner_and_sticker_template(
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
 
-        pill_w = tw + 140
-        pill_h = th + 50
+        pill_w = tw + 120
+        pill_h = th + 40
         px1 = (CANVAS_WIDTH - pill_w) // 2
-        py1 = 60
+        py1 = 50
         px2 = px1 + pill_w
         py2 = py1 + pill_h
 
         # Drop shadow behind banner
-        draw.rounded_rectangle([px1 + 5, py1 + 8, px2 + 5, py2 + 8], radius=35, fill=(0, 0, 0, 180))
-        # Vibrant red pill with solid white outline
-        draw.rounded_rectangle([px1, py1, px2, py2], radius=35, fill=(230, 30, 40, 255), outline=(255, 255, 255, 255), width=8)
+        draw.rounded_rectangle([px1 + 4, py1 + 6, px2 + 4, py2 + 6], radius=28, fill=(0, 0, 0, 190))
+        # Banner pill with solid white outline
+        b_color = banner_color or (230, 30, 40, 255)
+        draw.rounded_rectangle([px1, py1, px2, py2], radius=28, fill=b_color, outline=(255, 255, 255, 255), width=7)
         tx = (CANVAS_WIDTH - tw) // 2
         ty = py1 + (pill_h - th) // 2 - 6
-        draw.text((tx + 4, ty + 4), top_title, font=font_title, fill=(0, 0, 0, 220))
+        draw.text((tx + 3, ty + 3), top_title, font=font_title, fill=(0, 0, 0, 220))
         draw.text((tx, ty), top_title, font=font_title, fill=(255, 255, 255, 255))
 
     # 2. Sticker
     if sticker_path and os.path.exists(sticker_path):
         if sticker_pos is None:
-            sw, sh = 420, 420
+            sw, sh = 380, 380
             sx = (CANVAS_WIDTH - sw) // 2
-            sy = (py2 + 25) if top_title else 120
+            sy = (py2 + 20) if top_title else 120
             sticker_pos = (sx, sy, sw, sh)
         else:
             sx, sy, sw, sh = sticker_pos
@@ -101,6 +103,139 @@ def create_banner_and_sticker_template(
                                radius=20, outline=(88, 101, 242, 255), width=6)
 
     overlay.save(out_path)
+    return out_path
+
+def create_ambient_card_template(
+    out_path: str,
+    top_title: str = None,
+    banner_color: tuple = (230, 30, 40, 255),
+    card_box: tuple = (20, 550, 1040, 817),
+    card_radius: int = 26,
+    border_color: tuple = (255, 255, 255, 255),
+    border_width: int = 6,
+    sticker_path: str = None,
+    sticker_pos: tuple = None
+) -> str:
+    """
+    Generate an overlay template for ambient card layout:
+    - Top header banner pill with drop shadow
+    - Optional static sticker
+    - Outer glow/shadow and rounded crisp border for the foreground content card
+    """
+    overlay = Image.new('RGBA', (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    py2 = 0
+    # 1. Top Banner
+    if top_title:
+        font_candidates = [
+            r"C:\Windows\Fonts\impact.ttf",
+            "impact.ttf",
+            f"{DEFAULT_FONT}.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf"
+        ]
+        font_title = None
+        for fpath in font_candidates:
+            try:
+                font_title = ImageFont.truetype(fpath, 86)
+                break
+            except Exception:
+                continue
+
+        if not font_title:
+            font_title = ImageFont.load_default()
+
+        bbox = draw.textbbox((0, 0), top_title, font=font_title)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+
+        pill_w = tw + 120
+        pill_h = th + 40
+        px1 = (CANVAS_WIDTH - pill_w) // 2
+        py1 = 45
+        px2 = px1 + pill_w
+        py2 = py1 + pill_h
+
+        # Shadow
+        draw.rounded_rectangle([px1 + 4, py1 + 6, px2 + 4, py2 + 6], radius=28, fill=(0, 0, 0, 190))
+        # Pill
+        b_color = banner_color or (230, 30, 40, 255)
+        draw.rounded_rectangle([px1, py1, px2, py2], radius=28, fill=b_color, outline=(255, 255, 255, 255), width=7)
+
+        tx = (CANVAS_WIDTH - tw) // 2
+        ty = py1 + (pill_h - th) // 2 - 6
+        draw.text((tx + 3, ty + 3), top_title, font=font_title, fill=(0, 0, 0, 220))
+        draw.text((tx, ty), top_title, font=font_title, fill=(255, 255, 255, 255))
+
+    # 2. Static Sticker (if not timed)
+    if sticker_path and os.path.exists(sticker_path):
+        if sticker_pos is None:
+            sw, sh = 360, 360
+            sx = (CANVAS_WIDTH - sw) // 2
+            sy = (py2 + 15) if top_title else 120
+            sticker_pos = (sx, sy, sw, sh)
+        else:
+            sx, sy, sw, sh = sticker_pos
+
+        sticker = Image.open(sticker_path).convert("RGBA").resize((sw, sh), Image.Resampling.LANCZOS)
+        mask = Image.new('L', (sw, sh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([(0, 0), (sw, sh)], radius=45, fill=255)
+
+        shadow = Image.new('RGBA', (sw + 30, sh + 30), (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).rounded_rectangle([(10, 15), (sw + 20, sh + 25)], radius=50, fill=(0, 0, 0, 190))
+        overlay.paste(shadow, (sx - 10, sy - 10), mask=shadow)
+        overlay.paste(sticker, (sx, sy), mask=mask)
+        draw.rounded_rectangle([sx - 3, sy - 3, sx + sw + 3, sy + sh + 3], radius=48, outline=(255, 255, 255, 240), width=7)
+
+    # 3. Card Border Box
+    if card_box:
+        gx, gy, gw, gh = card_box
+        # Shadow
+        draw.rounded_rectangle([gx - border_width, gy - border_width, gx + gw + border_width, gy + gh + border_width],
+                               radius=card_radius + 2, outline=(0, 0, 0, 180), width=border_width)
+        # Outline
+        draw.rounded_rectangle([gx - border_width // 2, gy - border_width // 2, gx + gw + border_width // 2, gy + gh + border_width // 2],
+                               radius=card_radius, outline=border_color, width=border_width)
+
+    overlay.save(out_path)
+    return out_path
+
+def create_rounded_sticker_image(
+    input_path: str,
+    out_path: str,
+    size: tuple = (360, 360),
+    radius: int = 45,
+    border_width: int = 6
+) -> str:
+    """Helper to convert any square or portrait photo into a rounded sticker with drop shadow."""
+    img = Image.open(input_path).convert("RGBA")
+    w, h = img.size
+    side = min(w, h)
+    cx, cy = w // 2, h // 2
+    # Center square crop
+    cropped = img.crop((cx - side // 2, cy - side // 2, cx + side // 2, cy + side // 2))
+    cropped = cropped.resize(size, Image.Resampling.LANCZOS)
+
+    sw, sh = size
+    total_w = sw + 40
+    total_h = sh + 40
+    card = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+
+    # Mask
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([(0, 0), size], radius=radius, fill=255)
+
+    # Drop shadow
+    shadow = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle([(15, 22), (total_w - 15, total_h - 10)], radius=radius + 10, fill=(0, 0, 0, 180))
+    card.paste(shadow, (0, 0), mask=shadow)
+
+    # Paste image
+    card.paste(cropped, (20, 20), mask=mask)
+
+    # Outline
+    ImageDraw.Draw(card).rounded_rectangle([(18, 18), (20 + sw + 2, 20 + sh + 2)], radius=radius + 2, outline=(255, 255, 255, 255), width=border_width)
+    card.save(out_path)
     return out_path
 
 def create_discord_game_template(

@@ -32,7 +32,8 @@ def transcribe_audio(
         audio_path,
         word_timestamps=word_timestamps,
         initial_prompt=initial_prompt,
-        no_speech_threshold=0.15,
+        no_speech_threshold=0.60,
+        condition_on_previous_text=False,
         temperature=0.0
     )
 

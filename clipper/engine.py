@@ -3,8 +3,16 @@ import sys
 import json
 import tempfile
 import subprocess
-from .config import FFMPEG, FFPROBE, CANVAS_WIDTH, CANVAS_HEIGHT, GYAN_FFMPEG_DIR, resolve_sticker_path
-from .layouts import create_banner_and_sticker_template, create_discord_game_template
+from .config import (
+    FFMPEG, FFPROBE, CANVAS_WIDTH, CANVAS_HEIGHT, GYAN_FFMPEG_DIR,
+    resolve_sticker_path, resolve_sfx_path, get_best_encoder, is_amf_available
+)
+from .layouts import (
+    create_banner_and_sticker_template,
+    create_ambient_card_template,
+    create_rounded_sticker_image,
+    create_discord_game_template
+)
 from .subtitles import build_ass_script
 
 def probe_video(video_path: str) -> dict:
@@ -48,7 +56,7 @@ def download_youtube_section(url: str, start_time: float, duration: float, out_p
         raise RuntimeError(f"yt-dlp download failed: {res.stderr}")
     return out_path
 
-def concat_segments(segment_files: list, out_path: str) -> str:
+def concat_segments(segment_files: list, out_path: str, prefer_gpu: bool = True) -> str:
     """Concatenate multiple video files seamlessly using FFmpeg filter complex."""
     inputs = []
     fc_parts = []
@@ -56,13 +64,13 @@ def concat_segments(segment_files: list, out_path: str) -> str:
         inputs.extend(["-i", seg])
         fc_parts.append(f"[{i}:v][{i}:a]")
     fc = "".join(fc_parts) + f"concat=n={len(segment_files)}:v=1:a=1[v][a]"
+    enc_name, enc_args = get_best_encoder(prefer_gpu=prefer_gpu)
     cmd = [
         FFMPEG, "-y",
         *inputs,
         "-filter_complex", fc,
         "-map", "[v]", "-map", "[a]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-        "-pix_fmt", "yuv420p",
+        "-c:v", enc_name, *enc_args,
         "-c:a", "aac", "-b:a", "192k",
         out_path
     ]
@@ -85,26 +93,31 @@ def render_reel(
     sec_scale: str = "440:480",
     sec_pos: tuple = (320, 1080),
     sec_bg_box: tuple = (305, 1065, 470, 510),
+    content_box: tuple = None,  # (x, y, w, h) for ambient_card / custom crop
     top_header: str = None,
+    banner_color: tuple = None,
     sticker_path: str = None,
     sticker_time: tuple = None,  # (start_t, end_t) for dynamic popping stickers
-    sticker_pos_y: int = 420,
+    sticker_pos_y: int = 160,
     zoom_window: tuple = None,   # (start_t, end_t, crop_str) e.g. (23.0, 26.0, "450:800:650:120")
-    sfx_cues: list = None,       # list of (timestamp_sec, sfx_path, volume)
-    crf: int = 20,
-    preset: str = "veryfast",
+    sfx_cues: list = None,       # list of (timestamp_sec, sfx_name_or_path, volume)
+    prefer_gpu: bool = True,     # Enable AMD GPU AMF hardware encoder
+    preview_mode: bool = False,  # Generate preview snapshot frames instead of full render
+    preview_times: list = None,  # Timestamps for preview snapshots
+    crf: int = 19,
+    preset: str = "fast",
     timeout_sec: int = 180
 ) -> str:
     """
     Universally render an Instagram / TikTok 9:16 Reel.
-    Guarantees mobile playback compatibility via setsar=1, flags=lanczos, pix_fmt yuv420p,
-    and hang prevention via -shortest and bounded drawbox.
+    Guarantees strict 9:16 mobile canvas via setsar=1, flags=lanczos, pix_fmt yuv420p,
+    AMD GPU hardware acceleration via h264_amf, and hang prevention via -shortest.
     """
     os.makedirs(os.path.dirname(os.path.abspath(output_video)), exist_ok=True)
-    if os.path.exists(output_video):
+    if not preview_mode and os.path.exists(output_video):
         try:
             os.remove(output_video)
-        except:
+        except Exception:
             pass
 
     with tempfile.TemporaryDirectory() as temp_dir:
@@ -121,7 +134,7 @@ def render_reel(
             source_to_use = temp_dl
             start_time, duration = None, None
 
-        # Handle multi-segment cuts (e.g. combine 0:23-0:35 and 0:56-1:19 into 1 reel)
+        # Handle multi-segment cuts
         if segments and len(segments) > 1:
             seg_files = []
             for idx, (s_start, s_dur) in enumerate(segments):
@@ -138,7 +151,7 @@ def render_reel(
                 seg_files.append(seg_path)
 
             temp_concat = os.path.join(temp_dir, "temp_combined.mp4")
-            concat_segments(seg_files, temp_concat)
+            concat_segments(seg_files, temp_concat, prefer_gpu=prefer_gpu)
             source_to_use = temp_concat
             start_time, duration = None, None
 
@@ -158,136 +171,206 @@ def render_reel(
         # Prepare SFX inputs if provided
         sfx_inputs = []
         if sfx_cues:
-            for _, sfx_path, _ in sfx_cues:
-                sfx_inputs.extend(["-i", sfx_path])
+            for _, sfx_raw, _ in sfx_cues:
+                sfx_file = resolve_sfx_path(sfx_raw)
+                if not os.path.exists(sfx_file):
+                    print(f"[Clipper Warning] SFX file not found: {sfx_file}")
+                sfx_inputs.extend(["-i", sfx_file])
 
         extra_inputs = []
+        encoder_name, encoder_args = get_best_encoder(prefer_gpu=prefer_gpu)
+        video_codec_args = ["-c:v", encoder_name, *encoder_args]
 
         if layout == "center":
             # Direct 9:16 center crop with optional dynamic zoom & banner/sticker
             has_static_overlay = bool(top_header or (sticker_path and os.path.exists(sticker_path) and not sticker_time))
             has_timed_sticker = bool(sticker_path and os.path.exists(sticker_path) and sticker_time)
 
-            if zoom_window or has_static_overlay or has_timed_sticker or sfx_cues:
-                fc_parts = []
-
-                # 1. Video stream processing
-                if zoom_window:
-                    z_st, z_en, z_crop = zoom_window
-                    tot_d = duration or z_en
+            fc_parts = []
+            if zoom_window:
+                z_st, z_en, z_crop = zoom_window
+                tot_d = duration or z_en
+                fc_parts.append(
+                    f"[0:v]trim=0:{z_st},setpts=PTS-STARTPTS,crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_pre];"
+                    f"[0:v]trim={z_st}:{z_en},setpts=PTS-STARTPTS,crop={z_crop},scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_zoom];"
+                )
+                if z_en < tot_d:
                     fc_parts.append(
-                        f"[0:v]trim=0:{z_st},setpts=PTS-STARTPTS,crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_pre];"
-                        f"[0:v]trim={z_st}:{z_en},setpts=PTS-STARTPTS,crop={z_crop},scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_zoom];"
+                        f"[0:v]trim={z_en}:{tot_d},setpts=PTS-STARTPTS,crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_post];"
+                        f"[v_pre][v_zoom][v_post]concat=n=3:v=1:a=0[v_base]"
                     )
-                    if z_en < tot_d:
-                        fc_parts.append(
-                            f"[0:v]trim={z_en}:{tot_d},setpts=PTS-STARTPTS,crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_post];"
-                            f"[v_pre][v_zoom][v_post]concat=n=3:v=1:a=0[v_base]"
-                        )
-                    else:
-                        fc_parts.append(f"[v_pre][v_zoom]concat=n=2:v=1:a=0[v_base]")
                 else:
-                    fc_parts.append(f"[0:v]crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_base]")
-
-                curr_v = "[v_base]"
-
-                # Track 0-based input indices (0 is input_args)
-                next_in_idx = 1
-
-                # 2. Static banner & sticker template
-                if has_static_overlay:
-                    template_png = os.path.join(temp_dir, "temp_center_template.png")
-                    create_banner_and_sticker_template(
-                        out_path=template_png,
-                        top_title=top_header,
-                        sticker_path=sticker_path if not sticker_time else None,
-                        main_border_box=None,
-                        sec_border_box=None
-                    )
-                    extra_inputs.extend(["-loop", "1", "-i", template_png])
-                    template_in_idx = next_in_idx
-                    next_in_idx += 1
-                    fc_parts.append(f";{curr_v}[{template_in_idx}:v]overlay=0:0:shortest=1[v_template]")
-                    curr_v = "[v_template]"
-
-                # 3. Dynamic timed popping sticker
-                if has_timed_sticker:
-                    extra_inputs.extend(["-i", sticker_path])
-                    timed_in_idx = next_in_idx
-                    next_in_idx += 1
-                    o_start, o_end = sticker_time
-                    fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay=(W-w)/2:{sticker_pos_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
-                    curr_v = "[v_pop]"
-
-                # 4. Subtitles
-                if safe_ass:
-                    fc_parts.append(f";{curr_v}subtitles='{safe_ass}'[v_out]")
-                    map_v = "[v_out]"
-                else:
-                    map_v = curr_v
-
-                # 5. Audio mixing with SFX cues
-                if sfx_cues:
-                    a_parts = ["[0:a]volume=1.0[a0]"]
-                    mix_ins = ["[a0]"]
-                    sfx_base_idx = next_in_idx
-                    for idx, (cue_t, _, cue_vol) in enumerate(sfx_cues):
-                        inp_i = sfx_base_idx + idx
-                        cue_ms = int(cue_t * 1000)
-                        a_parts.append(f"[{inp_i}:a]adelay={cue_ms}|{cue_ms},volume={cue_vol}[sfx_{idx}]")
-                        mix_ins.append(f"[sfx_{idx}]")
-                    a_parts.append(f"{''.join(mix_ins)}amix=inputs={len(mix_ins)}:duration=first:normalize=0[a_out]")
-                    fc_parts.append(";" + ";".join(a_parts))
-                    map_a = "[a_out]"
-                else:
-                    map_a = "0:a"
-
-                fc = "".join(fc_parts)
-                cmd = [
-                    FFMPEG, "-y",
-                    *input_args,
-                    *extra_inputs,
-                    *sfx_inputs,
-                    "-filter_complex", fc,
-                    "-map", map_v, "-map", map_a,
-                    "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k",
-                    "-shortest",
-                    "-movflags", "+faststart",
-                    output_video
-                ]
+                    fc_parts.append(f"[v_pre][v_zoom]concat=n=2:v=1:a=0[v_base]")
             else:
-                vf = f"crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1"
-                if safe_ass:
-                    vf += f",subtitles='{safe_ass}'"
-                cmd = [
-                    FFMPEG, "-y",
-                    *input_args,
-                    "-vf", vf,
-                    "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                    "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k",
-                    "-movflags", "+faststart",
-                    output_video
-                ]
+                fc_parts.append(f"[0:v]crop=ih*9/16:ih:(iw-ow)/2:0,scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:flags=lanczos,setsar=1[v_base]")
+
+            curr_v = "[v_base]"
+            next_in_idx = 1
+
+            if has_static_overlay:
+                template_png = os.path.join(temp_dir, "temp_center_template.png")
+                create_banner_and_sticker_template(
+                    out_path=template_png,
+                    top_title=top_header,
+                    banner_color=banner_color,
+                    sticker_path=sticker_path if not sticker_time else None,
+                    main_border_box=None,
+                    sec_border_box=None
+                )
+                extra_inputs.extend(["-loop", "1", "-i", template_png])
+                template_in_idx = next_in_idx
+                next_in_idx += 1
+                fc_parts.append(f";{curr_v}[{template_in_idx}:v]overlay=0:0:shortest=1[v_template]")
+                curr_v = "[v_template]"
+
+            if has_timed_sticker:
+                stk_360 = os.path.join(temp_dir, "temp_center_sticker.png")
+                create_rounded_sticker_image(sticker_path, stk_360, size=(360, 360))
+                extra_inputs.extend(["-i", stk_360])
+                timed_in_idx = next_in_idx
+                next_in_idx += 1
+                o_start, o_end = sticker_time
+                fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay=(W-w)/2:{sticker_pos_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
+                curr_v = "[v_pop]"
+
+            if safe_ass:
+                fc_parts.append(f";{curr_v}subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
+                map_v = "[v_out]"
+            else:
+                fc_parts.append(f";{curr_v}setsar=1,fps=60[v_out]")
+                map_v = "[v_out]"
+
+            if sfx_cues:
+                a_parts = ["[0:a]volume=1.0[a0]"]
+                mix_ins = ["[a0]"]
+                sfx_base_idx = next_in_idx
+                for idx, (cue_t, _, cue_vol) in enumerate(sfx_cues):
+                    inp_i = sfx_base_idx + idx
+                    cue_ms = int(cue_t * 1000)
+                    a_parts.append(f"[{inp_i}:a]adelay={cue_ms}|{cue_ms},volume={cue_vol}[sfx_{idx}]")
+                    mix_ins.append(f"[sfx_{idx}]")
+                a_parts.append(f"{''.join(mix_ins)}amix=inputs={len(mix_ins)}:duration=first:normalize=0[a_out]")
+                fc_parts.append(";" + ";".join(a_parts))
+                map_a = "[a_out]"
+            else:
+                map_a = "0:a?"
+
+            fc = "".join(fc_parts)
+            cmd = [
+                FFMPEG, "-y",
+                *input_args,
+                *extra_inputs,
+                *sfx_inputs,
+                "-filter_complex", fc,
+                "-map", map_v, "-map", map_a,
+                *video_codec_args,
+                "-c:a", "aac", "-b:a", "192k",
+                "-shortest",
+                "-movflags", "+faststart",
+                output_video
+            ]
+
+        elif layout in ("ambient_card", "card"):
+            # Mobile-optimized card layout: Proportional ambient blur background + content card
+            has_static_overlay = bool(top_header or (sticker_path and os.path.exists(sticker_path) and not sticker_time))
+            has_timed_sticker = bool(sticker_path and os.path.exists(sticker_path) and sticker_time)
+
+            if content_box:
+                cx, cy, cw, ch = content_box
+                crop_expr = f"{cw}:{ch}:{cx}:{cy}"
+                card_w = min(1040, CANVAS_WIDTH - 40)
+                card_h = int(ch * (card_w / cw))
+            else:
+                crop_expr = main_crop if main_crop != "640:480:320:160" else "840:660:495:120"
+                card_w = 1040
+                card_h = 817
+
+            card_x = (CANVAS_WIDTH - card_w) // 2
+            card_y = main_pos[1] if main_pos != (140, 450) else 550
+            card_box = (card_x, card_y, card_w, card_h)
+
+            template_png = os.path.join(temp_dir, "temp_ambient_card_template.png")
+            create_ambient_card_template(
+                out_path=template_png,
+                top_title=top_header,
+                banner_color=banner_color or (245, 120, 20, 255),
+                card_box=card_box,
+                sticker_path=sticker_path if not sticker_time else None
+            )
+            extra_inputs.extend(["-loop", "1", "-i", template_png])
+
+            fc_parts = [
+                f"[0:v]scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:force_original_aspect_ratio=increase,"
+                f"crop={CANVAS_WIDTH}:{CANVAS_HEIGHT},boxblur=25:5,drawbox=c=black@0.4:w={CANVAS_WIDTH}:h={CANVAS_HEIGHT}:t=fill,setsar=1[bg];",
+                f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,setsar=1[fg];",
+                f"[bg][fg]overlay={card_x}:{card_y}[v_game];",
+                f"[v_game][1:v]overlay=0:0:shortest=1[v_tmpl]"
+            ]
+            curr_v = "[v_tmpl]"
+            next_in_idx = 2
+
+            if has_timed_sticker:
+                stk_360 = os.path.join(temp_dir, "temp_sticker_360.png")
+                create_rounded_sticker_image(sticker_path, stk_360, size=(360, 360))
+                extra_inputs.extend(["-i", stk_360])
+                timed_in_idx = next_in_idx
+                next_in_idx += 1
+                o_start, o_end = sticker_time
+                stk_x = (CANVAS_WIDTH - 360) // 2
+                stk_y = sticker_pos_y
+                fc_parts.append(f";{curr_v}[{timed_in_idx}:v]overlay={stk_x}:{stk_y}:enable='between(t,{o_start},{o_end})'[v_pop]")
+                curr_v = "[v_pop]"
+
+            if safe_ass:
+                fc_parts.append(f";{curr_v}subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
+                map_v = "[v_out]"
+            else:
+                fc_parts.append(f";{curr_v}setsar=1,fps=60[v_out]")
+                map_v = "[v_out]"
+
+            if sfx_cues:
+                a_parts = ["[0:a]volume=1.0[a0]"]
+                mix_ins = ["[a0]"]
+                sfx_base_idx = next_in_idx
+                for idx, (cue_t, _, cue_vol) in enumerate(sfx_cues):
+                    inp_i = sfx_base_idx + idx
+                    cue_ms = int(cue_t * 1000)
+                    a_parts.append(f"[{inp_i}:a]adelay={cue_ms}|{cue_ms},volume={cue_vol}[sfx_{idx}]")
+                    mix_ins.append(f"[sfx_{idx}]")
+                a_parts.append(f"{''.join(mix_ins)}amix=inputs={len(mix_ins)}:duration=first:normalize=0[a_out]")
+                fc_parts.append(";" + ";".join(a_parts))
+                map_a = "[a_out]"
+            else:
+                map_a = "0:a?"
+
+            fc = "".join(fc_parts)
+            cmd = [
+                FFMPEG, "-y",
+                *input_args,
+                *extra_inputs,
+                *sfx_inputs,
+                "-filter_complex", fc,
+                "-map", map_v, "-map", map_a,
+                *video_codec_args,
+                "-c:a", "aac", "-b:a", "192k",
+                "-shortest",
+                "-movflags", "+faststart",
+                output_video
+            ]
 
         elif layout == "ambient":
-            # Blurred background + centered feed with lanczos
             has_header_or_sticker = bool(top_header or (sticker_path and os.path.exists(sticker_path)))
-            extra_inputs = []
-
             fg_w = 1000
             fg_scale = main_scale if main_scale != "800:600" else f"{fg_w}:-1"
             fg_pos_y = main_pos[1] if main_pos != (140, 450) else 500
 
             if has_header_or_sticker:
                 template_png = os.path.join(temp_dir, "temp_ambient_template.png")
-                # Border box around fg video (approx 1000x462 for widescreen)
                 fg_h = int(fg_w * 720 / 1560)
                 create_banner_and_sticker_template(
                     out_path=template_png,
                     top_title=top_header,
+                    banner_color=banner_color,
                     sticker_path=sticker_path if not sticker_time else None,
                     main_border_box=((CANVAS_WIDTH - fg_w) // 2, fg_pos_y, fg_w, fg_h),
                     sec_border_box=None
@@ -309,9 +392,10 @@ def render_reel(
                 )
 
             if safe_ass:
-                fc += f";[v_comp]subtitles='{safe_ass}'[v_out]"
+                fc += f";[v_comp]subtitles='{safe_ass}',setsar=1,fps=60[v_out]"
                 map_v = "[v_out]"
             else:
+                fc += f";[v_comp]setsar=1,fps=60[v_out]"
                 map_v = "[v_comp]"
 
             if sfx_cues:
@@ -327,7 +411,7 @@ def render_reel(
                 fc += ";" + ";".join(a_parts)
                 map_a = "[a_out]"
             else:
-                map_a = "0:a"
+                map_a = "0:a?"
 
             cmd = [
                 FFMPEG, "-y",
@@ -336,8 +420,7 @@ def render_reel(
                 *sfx_inputs,
                 "-filter_complex", fc,
                 "-map", map_v, "-map", map_a,
-                "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                "-pix_fmt", "yuv420p",
+                *video_codec_args,
                 "-c:a", "aac", "-b:a", "192k",
                 "-shortest",
                 "-movflags", "+faststart",
@@ -345,18 +428,17 @@ def render_reel(
             ]
 
         elif layout == "split":
-            # Multi-crop layout (e.g. Valorant cards + Discord overlay + Header + Sticker)
             template_png = os.path.join(temp_dir, "temp_overlay_template.png")
             create_banner_and_sticker_template(
                 out_path=template_png,
                 top_title=top_header,
+                banner_color=banner_color,
                 sticker_path=sticker_path if not sticker_time else None,
                 main_border_box=(main_pos[0], main_pos[1], int(main_scale.split(':')[0]), int(main_scale.split(':')[1])),
                 sec_border_box=sec_bg_box
             )
             extra_inputs = ["-loop", "1", "-i", template_png]
 
-            # Note: drawbox directly draws solid background without infinite color stream!
             fc_parts = [
                 f"[0:v]scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:force_original_aspect_ratio=increase,"
                 f"crop={CANVAS_WIDTH}:{CANVAS_HEIGHT},boxblur=20:4,eq=brightness=-0.1:contrast=1.05,setsar=1[bg];",
@@ -368,10 +450,11 @@ def render_reel(
                 f"[tmp2][1:v]overlay=0:0:shortest=1[v_comp]"
             ]
             if safe_ass:
-                fc_parts.append(f";[v_comp]subtitles='{safe_ass}'[v_out]")
+                fc_parts.append(f";[v_comp]subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
             else:
-                map_v = "[v_comp]"
+                fc_parts.append(f";[v_comp]setsar=1,fps=60[v_out]")
+                map_v = "[v_out]"
 
             fc = "".join(fc_parts)
             cmd = [
@@ -379,9 +462,8 @@ def render_reel(
                 *input_args,
                 *extra_inputs,
                 "-filter_complex", fc,
-                "-map", map_v, "-map", "0:a",
-                "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                "-pix_fmt", "yuv420p",
+                "-map", map_v, "-map", "0:a?",
+                *video_codec_args,
                 "-c:a", "aac", "-b:a", "192k",
                 "-shortest",
                 "-movflags", "+faststart",
@@ -389,7 +471,6 @@ def render_reel(
             ]
 
         elif layout in ("discord_game", "discord_split"):
-            # Dual layout: Main gameplay on top, Discord voice card in center
             template_png = os.path.join(temp_dir, "temp_discord_game_template.png")
             g_crop = main_crop if main_crop != "640:480:320:160" else "1920:1080:0:60"
             g_scale = main_scale if main_scale != "800:600" else "960:540"
@@ -418,10 +499,11 @@ def render_reel(
                 f"[tmp2][1:v]overlay=0:0:shortest=1[v_comp]"
             ]
             if safe_ass:
-                fc_parts.append(f";[v_comp]subtitles='{safe_ass}'[v_out]")
+                fc_parts.append(f";[v_comp]subtitles='{safe_ass}',setsar=1,fps=60[v_out]")
                 map_v = "[v_out]"
             else:
-                map_v = "[v_comp]"
+                fc_parts.append(f";[v_comp]setsar=1,fps=60[v_out]")
+                map_v = "[v_out]"
 
             fc = "".join(fc_parts)
             cmd = [
@@ -429,9 +511,8 @@ def render_reel(
                 *input_args,
                 *extra_inputs,
                 "-filter_complex", fc,
-                "-map", map_v, "-map", "0:a",
-                "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                "-pix_fmt", "yuv420p",
+                "-map", map_v, "-map", "0:a?",
+                *video_codec_args,
                 "-c:a", "aac", "-b:a", "192k",
                 "-shortest",
                 "-movflags", "+faststart",
@@ -441,7 +522,38 @@ def render_reel(
         else:
             raise ValueError(f"Unknown layout: {layout}")
 
-        print(f"[Clipper] Executing FFmpeg ({layout} mode)...")
+        # If preview mode, extract snapshot frames instead of rendering full video!
+        if preview_mode:
+            preview_dir = os.path.dirname(os.path.abspath(output_video))
+            base_name = os.path.splitext(os.path.basename(output_video))[0]
+            dur_total = duration or 30.0
+            times = preview_times or [max(0.5, dur_total * 0.15), dur_total * 0.5, max(1.0, dur_total * 0.85)]
+            saved_previews = []
+            print(f"[Clipper Preview] Generating {len(times)} snapshot previews for {base_name}...")
+            # Strip audio filter complex branches for pure visual frame extraction
+            vf_clean = ";".join([part for part in fc.split(";") if not (":a" in part or "[a" in part or "amix" in part or "adelay" in part)])
+            for idx, pt in enumerate(times):
+                prev_img = os.path.join(preview_dir, f"{base_name}_preview_{idx+1}.jpg")
+                seek_t = (start_time or 0.0) + pt
+                p_cmd = [
+                    FFMPEG, "-y",
+                    "-ss", str(seek_t),
+                    "-i", source_to_use,
+                    *extra_inputs,
+                    "-filter_complex", vf_clean,
+                    "-map", map_v,
+                    "-vframes", "1",
+                    prev_img
+                ]
+                p_res = subprocess.run(p_cmd, capture_output=True, text=True, timeout=15)
+                if p_res.returncode == 0 and os.path.exists(prev_img):
+                    saved_previews.append(prev_img)
+                    print(f"  [+] Preview #{idx+1} at {pt:.1f}s: {prev_img}")
+                else:
+                    print(f"  [-] Failed preview at {pt:.1f}s: {p_res.stderr[-200:]}")
+            return saved_previews
+
+        print(f"[Clipper] Executing FFmpeg ({layout} mode with encoder {encoder_name})...")
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec)
         if res.returncode != 0:
             print(f"[Clipper Error] FFmpeg failed:\n{res.stderr}")

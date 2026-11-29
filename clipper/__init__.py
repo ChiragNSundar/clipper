@@ -9,6 +9,8 @@ from .config import (
 )
 from .subtitles import build_ass_script, censor_text, correct_slang, extract_censor_bleep_cues, get_animation_tags
 from .transcribe import extract_audio, transcribe_audio
+from .emojis import KEYWORD_EMOJI_MAP, find_keyword_emoji, build_kinetic_ass_dialogues
+from .effects import build_punch_zoom_filter, build_progress_bar_filter
 from .layouts import (
     create_banner_and_sticker_template,
     create_ambient_card_template,
@@ -43,5 +45,10 @@ __all__ = [
     "create_rounded_sticker_image",
     "render_reel",
     "probe_video",
+    "KEYWORD_EMOJI_MAP",
+    "find_keyword_emoji",
+    "build_kinetic_ass_dialogues",
+    "build_punch_zoom_filter",
+    "build_progress_bar_filter",
     "run_ui"
 ]

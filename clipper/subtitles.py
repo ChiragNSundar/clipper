@@ -129,46 +129,46 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     else:
         dialogue_lines = []
         for ev in events:
-        style_name = "Default"
-        if isinstance(ev, dict):
-            start = ev["start"]
-            end = ev["end"]
-            text = ev["text"]
-            highlight = ev.get("highlight", None)
-            style_name = ev.get("style", "Default")
-            ev_anim = ev.get("anim", anim_type)
-        else:
-            start, end, text = ev[0], ev[1], ev[2]
-            highlight = None
-            ev_anim = anim_type
-            if len(ev) > 3:
-                style_name = ev[3]
-
-        text = censor_text(text, highlight_red=highlight_censored)
-        text = correct_slang(text)
-
-        anim_prefix = get_animation_tags(ev_anim, is_punchline=(style_name == "Punchline"))
-
-        # Handle active word pop highlight if specified
-        if highlight:
-            words = text.split()
-            formatted_words = []
-            for w in words:
-                if highlight.upper() in w.upper():
-                    formatted_words.append(f"{{\\fscx120\\fscy120\\c{COLOR_YELLOW_POP}}}{w}{{\\fscx100\\fscy100\\c{COLOR_WHITE}}}")
-                else:
-                    formatted_words.append(w)
-            body = anim_prefix + " ".join(formatted_words)
-        else:
-            if "\\c&H" not in text and "\\fscx" not in text:
-                body = f"{anim_prefix}{{\\c{COLOR_YELLOW_POP}}}{text}{{\\c{COLOR_WHITE}}}"
+            style_name = "Default"
+            if isinstance(ev, dict):
+                start = ev["start"]
+                end = ev["end"]
+                text = ev["text"]
+                highlight = ev.get("highlight", None)
+                style_name = ev.get("style", "Default")
+                ev_anim = ev.get("anim", anim_type)
             else:
-                body = f"{anim_prefix}{text}"
+                start, end, text = ev[0], ev[1], ev[2]
+                highlight = None
+                ev_anim = anim_type
+                if len(ev) > 3:
+                    style_name = ev[3]
 
-        body = format_emoji_text(body)
-        start_ts = format_timestamp(start)
-        end_ts = format_timestamp(end)
-        dialogue_lines.append(f"Dialogue: 0,{start_ts},{end_ts},{style_name},,0,0,{margin_v},,{body}")
+            text = censor_text(text, highlight_red=highlight_censored)
+            text = correct_slang(text)
+
+            anim_prefix = get_animation_tags(ev_anim, is_punchline=(style_name == "Punchline"))
+
+            # Handle active word pop highlight if specified
+            if highlight:
+                words = text.split()
+                formatted_words = []
+                for w in words:
+                    if highlight.upper() in w.upper():
+                        formatted_words.append(f"{{\\fscx120\\fscy120\\c{COLOR_YELLOW_POP}}}{w}{{\\fscx100\\fscy100\\c{COLOR_WHITE}}}")
+                    else:
+                        formatted_words.append(w)
+                body = anim_prefix + " ".join(formatted_words)
+            else:
+                if "\\c&H" not in text and "\\fscx" not in text:
+                    body = f"{anim_prefix}{{\\c{COLOR_YELLOW_POP}}}{text}{{\\c{COLOR_WHITE}}}"
+                else:
+                    body = f"{anim_prefix}{text}"
+
+            body = format_emoji_text(body)
+            start_ts = format_timestamp(start)
+            end_ts = format_timestamp(end)
+            dialogue_lines.append(f"Dialogue: 0,{start_ts},{end_ts},{style_name},,0,0,{margin_v},,{body}")
 
     full_content = header + "\n".join(dialogue_lines) + "\n"
     with open(out_path, "w", encoding="utf-8") as f:

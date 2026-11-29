@@ -28,9 +28,9 @@ def build_punch_zoom_filter(
         expr = f"if(between(t,{start:.2f},{end:.2f}),{factor:.2f},{expr})"
 
     # Scale dynamically then center crop back to base_w x base_h
-    # Notice: we round dimensions to even numbers for H.264 encoder compatibility
+    # Notice: we ensure dimensions never drop below base_w/base_h and round to even for H.264
     filter_str = (
-        f"scale=w='trunc(iw*{expr}/2)*2':h='trunc(ih*{expr}/2)*2':eval=frame,"
+        f"scale=w='max({base_w},trunc({base_w}*{expr}/2)*2)':h='max({base_h},trunc({base_h}*{expr}/2)*2)':eval=frame,"
         f"crop=w={base_w}:h={base_h}:x='(iw-ow)/2':y='(ih-oh)/2'"
     )
     return filter_str

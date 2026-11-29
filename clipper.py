@@ -73,6 +73,21 @@ def parse_zoom(z_str: str):
     st, en = time_part.split("-")
     return (float(st), float(en), crop_part)
 
+def parse_punch_cues(pz_str: str):
+    """Parse punch zoom cues string like '12.0-13.5' or '12.0-13.5:1.25,20.0-21.5:1.3'."""
+    if not pz_str:
+        return None
+    cues = []
+    for item in pz_str.split(","):
+        parts = item.strip().split(":")
+        t_range = parts[0].split("-")
+        if len(t_range) == 2:
+            st = float(t_range[0])
+            en = float(t_range[1])
+            factor = float(parts[1]) if len(parts) > 1 else 1.25
+            cues.append((st, en, factor))
+    return cues
+
 def parse_box(box_str: str):
     """Parse bounding box 'x,y,w,h' into tuple (x, y, w, h)."""
     if not box_str:
@@ -170,6 +185,11 @@ def run_batch_file(config_path: str):
         multi_segs = cuts if len(cuts) > 1 else None
         prefer_gpu = r.get("gpu", True)
 
+        p_cues = parse_punch_cues(r.get("punch_zoom")) if r.get("punch_zoom") else None
+        prog_bar = r.get("progress_bar", False)
+        inj_emojis = r.get("emojis", False)
+        pacing_m = r.get("pacing", "phrases")
+
         render_reel(
             input_video=inp,
             output_video=out,
@@ -183,6 +203,12 @@ def run_batch_file(config_path: str):
             banner_color=b_color,
             sticker_path=sticker,
             sticker_time=s_time,
+            punch_cues=p_cues,
+            progress_bar=prog_bar,
+            inject_emojis=inj_emojis,
+            pacing_mode=pacing_m,
+            sub_text=r.get("sub_text", None),
+            sub_anim=r.get("sub_anim", "pop"),
             sfx_cues=sfx_c,
             prefer_gpu=prefer_gpu
         )
@@ -203,6 +229,8 @@ def main():
     p_trans.add_argument("--model", "-m", default="base", help="Whisper model (base, small, medium)")
     p_trans.add_argument("--margin-v", type=int, default=260, help="Bottom vertical margin in pixels")
     p_trans.add_argument("--anim", choices=["pop", "bounce", "shake", "none"], default="pop", help="Kinetic subtitle animation style (default: pop)")
+    p_trans.add_argument("--emojis", action="store_true", help="Inject contextual emojis (🔥 💸 💀 🤣 🤡 🧢 🐐 💣) into subtitles")
+    p_trans.add_argument("--pacing", choices=["phrases", "words", "rapid", "chunks"], default="phrases", help="Subtitle pacing mode")
     p_trans.add_argument("--censor-style", action="store_true", help="Highlight masked vulgarities in alert red")
 
     # 3. render command
@@ -215,6 +243,10 @@ def main():
     p_render.add_argument("--subs", "-s", help="Path to existing .ass subtitle file")
     p_render.add_argument("--auto-subs", action="store_true", help="Auto-transcribe and burn subtitles")
     p_render.add_argument("--anim", choices=["pop", "bounce", "shake", "none"], default="pop", help="Subtitle animation style when auto-subs is enabled")
+    p_render.add_argument("--emojis", action="store_true", help="Inject contextual emojis (🔥 💸 💀 🤣 🤡 🧢 🐐 💣) into subtitles")
+    p_render.add_argument("--pacing", choices=["phrases", "words", "rapid", "chunks"], default="phrases", help="Subtitle pacing mode")
+    p_render.add_argument("--punch-zoom", help="Punch zoom cues e.g. '12.0-13.5' or '12.0-13.5:1.25,20.0-21.5:1.3'")
+    p_render.add_argument("--progress-bar", action="store_true", help="Add animated 60fps horizontal progress bar at bottom of reel")
     p_render.add_argument("--censor-bleep", action="store_true", help="Auto-inject bleep sound effects on masked vulgarities")
     p_render.add_argument("--top-header", help="Text for top header banner")
     p_render.add_argument("--banner-color", help="Hex or RGB color for header banner (e.g. '#F57814' or '245,120,20')")
@@ -283,7 +315,9 @@ def main():
                 args.out,
                 margin_v=args.margin_v,
                 anim_type=getattr(args, "anim", "pop"),
-                highlight_censored=getattr(args, "censor_style", False)
+                highlight_censored=getattr(args, "censor_style", False),
+                inject_emojis=getattr(args, "emojis", False),
+                pacing_mode=getattr(args, "pacing", "phrases")
             )
             print(f"[Clipper Success] Saved subtitles to {args.out}")
 
@@ -296,6 +330,10 @@ def main():
         sub_file = getattr(args, "subs", None)
         s_time = parse_sticker_time(getattr(args, "sticker_time", None))
         z_win = parse_zoom(getattr(args, "zoom", None))
+        p_cues = parse_punch_cues(getattr(args, "punch_zoom", None))
+        prog_bar = getattr(args, "progress_bar", False)
+        inj_emojis = getattr(args, "emojis", False)
+        pacing_m = getattr(args, "pacing", "phrases")
         sfx_c = parse_sfx_cues(getattr(args, "sfx", None))
         c_box = parse_box(getattr(args, "box", None))
         b_color = parse_color(getattr(args, "banner_color", None))
@@ -310,7 +348,14 @@ def main():
                 chunks = transcribe_audio(audio_tmp, model_name="base")
                 sub_file = os.path.join(temp_dir, "temp_auto_subs.ass")
                 anim_style = getattr(args, "anim", "pop")
-                build_ass_script(chunks, sub_file, margin_v=260, anim_type=anim_style)
+                build_ass_script(
+                    chunks,
+                    sub_file,
+                    margin_v=260,
+                    anim_type=anim_style,
+                    inject_emojis=inj_emojis,
+                    pacing_mode=pacing_m
+                )
                 if getattr(args, "censor_bleep", False):
                     bleep_cues = extract_censor_bleep_cues(chunks)
                     if bleep_cues:
@@ -334,6 +379,10 @@ def main():
                 sticker_path=getattr(args, "sticker", None),
                 sticker_time=s_time,
                 zoom_window=z_win,
+                punch_cues=p_cues,
+                progress_bar=prog_bar,
+                inject_emojis=inj_emojis,
+                pacing_mode=pacing_m,
                 sfx_cues=sfx_c,
                 prefer_gpu=prefer_gpu,
                 preview_mode=is_preview,

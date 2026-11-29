@@ -351,7 +351,7 @@ def render_reel(
             extra_inputs.extend(["-loop", "1", "-i", template_png])
 
             if punch_cues:
-                fg_filter = f"[0:v]crop={crop_expr},{build_punch_zoom_filter(card_w, card_h, punch_cues)},setsar=1[fg];"
+                fg_filter = f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,{build_punch_zoom_filter(card_w, card_h, punch_cues)},setsar=1[fg];"
             else:
                 fg_filter = f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,setsar=1[fg];"
 

@@ -11,8 +11,7 @@ from .layouts import (
     create_banner_and_sticker_template,
     create_ambient_card_template,
     create_rounded_sticker_image,
-    create_discord_game_template,
-    auto_detect_discord_crop_from_video
+    create_discord_game_template
 )
 from .subtitles import build_ass_script
 
@@ -472,46 +471,13 @@ def render_reel(
                 output_video
             ]
 
-        elif layout in ("discord_game", "discord_split", "auto_discord", "discord_auto"):
+        elif layout in ("discord_game", "discord_split"):
             template_png = os.path.join(temp_dir, "temp_discord_game_template.png")
-            meta = probe_video(source_to_use)
-            in_w, in_h = meta["width"], meta["height"]
-
-            if main_crop != "640:480:320:160":
-                g_crop = main_crop
-            elif in_w >= 1920 and in_h >= 1080:
-                g_crop = "1920:1080:0:0"
-            elif in_w / max(1, in_h) >= 16/9:
-                target_w = int(in_h * 16 / 9)
-                g_crop = f"{target_w}:{in_h}:{(in_w - target_w)//2}:0"
-            else:
-                target_h = min(in_h, int(in_w * 9 / 16))
-                g_crop = f"{in_w}:{target_h}:0:0"
-
+            g_crop = main_crop if main_crop != "640:480:320:160" else "1920:1080:0:60"
             g_scale = main_scale if main_scale != "800:600" else "960:540"
             g_pos = main_pos if main_pos != (140, 450) else (60, 130)
 
-            if layout in ("auto_discord", "discord_auto") and sec_crop == "230:250:0:15":
-                d_crop = auto_detect_discord_crop_from_video(
-                    source_to_use,
-                    start_time=start_time or 0.0,
-                    fallback_crop="360:390:15:30"
-                )
-            else:
-                d_crop = sec_crop if sec_crop != "230:250:0:15" else "360:390:15:30"
-
-            # Ensure discord crop bounds fit within source resolution
-            try:
-                dc_parts = [int(v) for v in d_crop.split(":")]
-                if len(dc_parts) == 4:
-                    cw, ch, cx, cy = dc_parts
-                    cx = max(0, min(in_w - 60, cx))
-                    cy = max(0, min(in_h - 60, cy))
-                    cw = max(60, min(in_w - cx, cw))
-                    ch = max(60, min(in_h - cy, ch))
-                    d_crop = f"{cw}:{ch}:{cx}:{cy}"
-            except Exception:
-                pass
+            d_crop = sec_crop if sec_crop != "230:250:0:15" else "360:390:15:30"
             d_scale = sec_scale if sec_scale != "440:480" else "440:476"
             d_pos = sec_pos if sec_pos != (320, 1080) else (320, 710)
             d_bg = sec_bg_box if sec_bg_box != (305, 1065, 470, 510) else (305, 695, 470, 506)

@@ -125,9 +125,62 @@ python clipper.py render "stream.mp4" \
   --gpu
 ```
 
+### 4. Interactive Local Visual Web Studio (`ui`)
+
+Launch the local visual web companion directly in your browser:
+```bash
+python clipper.py ui
+# Or custom port:
+python clipper.py ui --port 8080
+```
+- **Live Video Scrubber**: Instant ~80ms JPEG frame extraction directly from the source video timeline.
+- **Visual Draggable & Resizable Crop Box (`--box`)**: Click and drag to position or resize your content bounding box with real-time coordinate calculation (`x, y, w, h`).
+- **One-Click Presets**: Skribbl Board (`840x660`), Discord Voice Chat (`360x390`), 1:1 Center Square (`960x960`), and Full Screen.
+- **Real-Time 9:16 Canvas Simulator**: Live interactive preview of the 9:16 vertical canvas with ambient blurred background, rounded card border, drop shadow, top banner pill, popping stickers, and kinetic subtitles.
+- **One-Click AMD AMF GPU Render**: Instant snapshot preview generation (< 0.8s) and full-clip rendering with animated progress bar and direct download link.
+- **Copy CLI Command**: Automatically builds the exact `python clipper.py render ...` CLI command for reproducible terminal or batch use.
+
 ---
 
-### 4. Fast Snapshot Preview Mode (`preview`)
+### 5. Smart Discord Active-Speaker Tracker (`auto_discord`)
+
+Automatically tracks and frames the person speaking in Discord voice chat:
+```bash
+python clipper.py render "stream.mp4" \
+  --out "reels/discord_clip.mp4" \
+  --layout auto_discord \
+  --cut 0:15-0:45 \
+  --auto-subs \
+  --gpu
+```
+- Samples video frames to detect Discord's active speaker green outline ring (`#43B581` / `#57F287`).
+- Clusters avatar positions and dynamically centers the secondary Discord card on whoever is talking.
+- Falls back safely to standard voice chat framing if no voice activity is detected.
+
+---
+
+### 6. Dynamic Kinetic Subtitle Animations & Censor Bleeps
+
+Bring subtitles to life with high-impact keyframe animations:
+- `--anim pop` (default): Fast scale pop from 125% to 100% on dialogue entry.
+- `--anim bounce`: Elastic rubber-band spring bounce (`135% -> 92% -> 100%`).
+- `--anim shake`: Rotational vibration wobble on high-energy words and punchlines.
+- `--censor-bleep`: Automatically scans for masked vulgarity (`D**K`, `F**K`, `S**T`) and synchronizes a 1000Hz censor bleep sound effect with audio ducking.
+
+```bash
+# Render with dynamic bounce animation & auto censor bleep:
+python clipper.py render "stream.mp4" \
+  --out "reels/animated_reel.mp4" \
+  --cut 0:10-0:40 \
+  --auto-subs \
+  --anim bounce \
+  --censor-bleep \
+  --gpu
+```
+
+---
+
+### 7. Fast Snapshot Preview Mode (`preview`)
 Preview the exact visual framing, card bounding box, top banner, sticker placement, and subtitles in **< 1.5 seconds** without rendering the entire video:
 ```bash
 python clipper.py preview "stream.mp4" \

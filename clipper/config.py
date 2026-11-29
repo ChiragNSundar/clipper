@@ -57,8 +57,6 @@ SFX_REGISTRY = {
     "metal_pipe": os.path.join(SFX_DIR, "metal_pipe.mp3"),
     "bruh": os.path.join(SFX_DIR, "bruh.mp3"),
     "what": os.path.join(SFX_DIR, "what.mp3"),
-    "bleep": os.path.join(SFX_DIR, "bleep.mp3"),
-    "censor_bleep": os.path.join(SFX_DIR, "bleep.mp3"),
 }
 
 def resolve_sfx_path(name: str) -> str:

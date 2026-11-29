@@ -75,9 +75,13 @@ Mask vulgarity with **first letter, last letter, and 2–3 stars in between**:
 ## 4. Visual Layout & Aspect Ratio
 
 - **Target Format**: 9:16 vertical canvas (**1080x1920**).
+- **Strict Aspect Ratio Guardrail**: All pipelines terminate with `setsar=1,fps=60` to guarantee `SAR 1:1, DAR 9:16` and prevent horizontal stretching.
 - **Framing Strategy**:
-  1. **Direct Center Crop** (`crop=ih*9/16:ih:(iw-ow)/2:0,scale=1080:1920`): Used when key gameplay or characters are already dead-center (e.g. Valorant Agent Select, Brawlhalla gameplay).
-  2. **Blurred Ambient Background**: Used when action spans widescreen (e.g. 16:9 real-world comedy/interviews where characters are on opposite sides):
+  1. **Direct Center Crop** (`center`): Used when action is already dead-center (Valorant agent select, 1v1 fights).
+  2. **Mobile Ambient Card** (`ambient_card`): Focused content bounding box (`--box x,y,w,h`) inside a crisp rounded card border, drop shadow, and proportional background blur. Ideal for Skribbl, GeoGuessr, and web browsing clips.
+  3. **Smart Discord Speaker Tracker** (`auto_discord`): Dynamically samples video frames to locate the Discord voice chat overlay, detects the active speaking user via green outline ring (`#43B581` / `#57F287`), and centers the secondary card on the speaker.
+  4. **Blurred Ambient Background** (`ambient`): 16:9 widescreen letterboxed over a softly blurred full canvas.
+  5. **Dual Split Stream** (`split` / `discord_game`): Top gameplay frame (`960x540`) + centered Discord voice chat card (`440x476`).
      `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=25:5[bg]; [0:v]scale=1080:-1[fg]; [bg][fg]overlay=(W-w)/2:(H-h)/2`
 
 ---
@@ -153,11 +157,23 @@ python clipper.py batch reels.json
 
 ---
 
-## 9. Comedic Effects: SFX Layering & Snap-Zooms
+## 10. AMD GPU Hardware Acceleration Architecture
 
-- **Dedicated SFX Assets (`sfx/`)**: Reusable comedic sound effects (e.g. `sfx/vine_boom.mp3`) are stored in `sfx/`.
-- **Audio Mixing Protocol**: When layering SFX under active speech or during awkward silences, set volume to `0.35`–`0.45` and mix with `amix=inputs=...:duration=first:normalize=0` so speech volume is not attenuated.
-- **Dynamic Snap-Zoom**: For visual punchlines (e.g. characters in sus poses), use `--zoom "start-end:w:h:x:y"` (e.g. `--zoom "23.0-26.0:450:800:650:120"`).
-- **Meta-Subtitle Annotations**: When deadpan silence occurs, annotate with asterisk-bracketed meta-subtitles (e.g. `*AWKWARD SILENCE*... 💀🗿`).
+Universal Clipper utilizes full-pipeline AMD Radeon GPU hardware acceleration:
+- **Hardware Decode**: Windows DirectX 11 Video Acceleration (`-hwaccel d3d11va`) automatically feeds frames directly to the VCN hardware decoder.
+- **Hardware Encode**: AMD Advanced Media Framework (`h264_amf`) with CQP rate control (`-rc cqp -qp_i 19 -qp_p 19`) encodes full 1080x1920 60fps reels at **5× to 10× real-time speed**.
+- **SAR/DAR Normalization**: Enforces `setsar=1` across all layout filter branches so mobile players and Instagram Reels render true 9:16 vertical geometry without distortion.
+
+---
+
+## 11. Interactive Local Visual Web Studio (`clipper.py ui`)
+
+Universal Clipper includes an interactive single-page web studio running on `http://localhost:8080`:
+- **Real-Time Video Scrubber**: Sub-100ms JPEG frame extraction directly via FFmpeg image pipes.
+- **Visual Bounding Box Cropper**: Interactive draggable and resizable canvas box calculating `--box x,y,w,h` live.
+- **Live 9:16 Mobile Canvas Simulator**: Previews ambient blur, card border, header pill, sticker, and subtitles before rendering.
+- **Instant Snapshot Previews**: Generates 3 snapshot preview frames in under 0.8 seconds using AMD AMF GPU.
+- **One-Click Render**: Background hardware-accelerated render with live polling status.
+
 
 

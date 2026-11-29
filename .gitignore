@@ -23,7 +23,8 @@ f_*
 part*
 c1_*
 *.jpg
-!stickers/*
+stickers/
+.clipper_ui_cache/
 
 
 # Python caches and environments

@@ -2,6 +2,8 @@
 """
 Interactive Visual Web Cropper & Reel Studio for Universal Clipper
 Features:
+- In-Studio HTML5 Video Player preview upon render completion with 1-click Download, Reveal in Explorer, and Play in Media Player
+- Direct saves to project 'reels/' directory with clean sanitized filenames (e.g. sachha_sanatani_20261129_1512.mp4)
 - Freeform 2D Canvas Dragging & Resizing (Move and scale Video Card, Sticker, Subtitle, and Banner anywhere like CapCut/Canva)
 - Clean Subtitle Rendering (Zero ASS tag glitches, live text input, and yellow pop highlight)
 - Precision timeline scrubber with I/O range trimming, hotkeys, and frame stepping
@@ -32,10 +34,11 @@ from .layouts import auto_detect_discord_crop_from_video
 # In-memory storage for active render and batch jobs
 RENDER_JOBS = {}
 BATCH_JOBS = {}
-CACHE_DIR = os.path.join(os.path.abspath(os.path.dirname(__file__)), "..", ".clipper_ui_cache")
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+CACHE_DIR = os.path.join(PROJECT_ROOT, ".clipper_ui_cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
 PREVIEWS_DIR = os.path.join(CACHE_DIR, "previews")
-RENDERS_DIR = os.path.join(CACHE_DIR, "renders")
+RENDERS_DIR = os.path.join(PROJECT_ROOT, "reels")
 os.makedirs(PREVIEWS_DIR, exist_ok=True)
 os.makedirs(RENDERS_DIR, exist_ok=True)
 
@@ -151,6 +154,28 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 if os.path.exists(p):
                     sfx_list.append({"name": name, "file": os.path.basename(p)})
             self.send_json(sfx_list)
+            return
+
+        elif path == "/api/open":
+            filename = query.get("file", [""])[0]
+            filepath = os.path.join(RENDERS_DIR, filename)
+            if os.path.exists(filepath):
+                if sys.platform == "win32":
+                    os.startfile(filepath)
+                self.send_json({"status": "ok"})
+            else:
+                self.send_json({"error": "File not found"}, status=404)
+            return
+
+        elif path == "/api/reveal":
+            filename = query.get("file", [""])[0]
+            filepath = os.path.join(RENDERS_DIR, filename)
+            if os.path.exists(filepath):
+                if sys.platform == "win32":
+                    subprocess.run(["explorer.exe", f"/select,{os.path.abspath(filepath)}"])
+                self.send_json({"status": "ok"})
+            else:
+                self.send_json({"error": "File not found"}, status=404)
             return
 
         elif path.startswith("/stickers/"):
@@ -288,9 +313,14 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Video file not found"}, status=404)
             return
 
-        job_id = str(uuid.uuid4())[:8]
-        out_name = f"reel_{job_id}.mp4"
+        title_raw = (payload.get("top_header") or "reel").strip()
+        title_slug = "".join([c if c.isalnum() else "_" for c in title_raw][:24]).strip("_").lower()
+        if not title_slug:
+            title_slug = "reel"
+        timestamp_str = time.strftime("%Y%m%d_%H%M%S")
+        out_name = f"{title_slug}_{timestamp_str}.mp4"
         out_path = os.path.join(RENDERS_DIR, out_name)
+        job_id = str(uuid.uuid4())[:8]
 
         RENDER_JOBS[job_id] = {
             "status": "rendering",
@@ -360,6 +390,8 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 RENDER_JOBS[job_id]["progress"] = 100
                 RENDER_JOBS[job_id]["size_mb"] = round(size_mb, 2)
                 RENDER_JOBS[job_id]["elapsed"] = round(elapsed, 1)
+                RENDER_JOBS[job_id]["out_file"] = out_name
+                RENDER_JOBS[job_id]["out_path"] = out_path
                 RENDER_JOBS[job_id]["download_url"] = f"/renders/{out_name}"
             except Exception as e:
                 RENDER_JOBS[job_id]["status"] = "error"
@@ -391,7 +423,13 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
             for idx, r in enumerate(reels):
                 BATCH_JOBS[batch_id]["current_idx"] = idx + 1
                 BATCH_JOBS[batch_id]["current_title"] = r.get("title", f"Reel {idx+1}")
-                out_name = f"batch_{batch_id}_{idx+1}.mp4"
+
+                title_raw = r.get("title", f"reel_{idx+1}").strip()
+                title_slug = "".join([c if c.isalnum() else "_" for c in title_raw][:24]).strip("_").lower()
+                if not title_slug:
+                    title_slug = f"reel_{idx+1}"
+                timestamp_str = time.strftime("%Y%m%d_%H%M%S")
+                out_name = f"{title_slug}_{timestamp_str}.mp4"
                 out_path = os.path.join(RENDERS_DIR, out_name)
 
                 try:
@@ -1016,6 +1054,30 @@ def get_ui_html() -> str:
             padding: 0 10px;
         }
 
+        /* Render In-Progress & Result Card */
+        .render-card {
+            background: #101217;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            padding: 16px;
+            margin-top: 6px;
+            animation: fadeIn 0.3s ease;
+        }
+        .render-progress-track {
+            width: 100%;
+            height: 8px;
+            background: #252833;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        .render-progress-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #f57814, #10b981);
+            width: 0%;
+            transition: width 0.3s;
+        }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
         /* Batch Queue Section */
         .batch-section {
             background: var(--bg-surface);
@@ -1362,6 +1424,60 @@ def get_ui_html() -> str:
                 <button class="btn" id="addToQueueBtn" onclick="addToBatchQueue()" style="flex: 0.9;">
                     <span>➕</span> Add to Queue
                 </button>
+            </div>
+
+            <!-- Render In-Progress & Result Card (Instant HTML5 Video Player) -->
+            <div class="render-card" id="renderCard" style="display: none;">
+                <!-- Active Loading State -->
+                <div id="renderLoadingState" style="display: none; flex-direction: column; gap: 10px;">
+                    <div class="row-flex" style="justify-content: space-between; font-weight: 700; font-size: 0.9rem;">
+                        <span>🚀 Rendering on AMD Radeon RX 9060 XT (Hardware AMF)...</span>
+                        <span id="renderTimerText" style="font-family: 'JetBrains Mono', monospace; color: var(--primary);">0.0s</span>
+                    </div>
+                    <div class="render-progress-track">
+                        <div class="render-progress-bar" id="renderProgressBar"></div>
+                    </div>
+                </div>
+
+                <!-- Completed Reel Player & Actions -->
+                <div id="renderSuccessState" style="display: none; flex-direction: column; gap: 14px;">
+                    <div class="row-flex" style="justify-content: space-between; align-items: center;">
+                        <div style="font-weight: 800; font-size: 1.05rem; color: #34d399; display: flex; align-items: center; gap: 8px;">
+                            <span>🎉</span>
+                            <span>Reel Rendered Successfully!</span>
+                            <span style="font-size: 0.75rem; font-weight: 600; color: var(--text-muted); font-family: 'JetBrains Mono', monospace;" id="renderStatsPill">2.1s • 0.34 MB</span>
+                        </div>
+                        <div class="gpu-badge" style="padding: 4px 10px; font-size: 0.75rem;">
+                            <span class="dot-pulse"></span>
+                            <span>AMF HW Encoded</span>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 16px; align-items: center;">
+                        <div style="width: 130px; height: 231px; background: #000; border-radius: 12px; overflow: hidden; border: 2px solid var(--primary); box-shadow: 0 8px 24px rgba(0,0,0,0.8); flex-shrink: 0;">
+                            <video id="renderedPlayer" controls autoplay loop playsinline style="width: 100%; height: 100%; object-fit: cover;"></video>
+                        </div>
+                        <div style="flex: 1; display: flex; flex-direction: column; gap: 10px;">
+                            <div style="font-size: 0.85rem; color: var(--text-muted);">
+                                File: <strong style="color: #fff; font-family: 'JetBrains Mono', monospace;" id="renderedFileName">reel.mp4</strong>
+                            </div>
+                            <div style="font-size: 0.82rem; color: var(--text-muted);">
+                                Saved in Project: <span style="color: #38bdf8; font-family: 'JetBrains Mono', monospace;" id="renderedFileLoc">reels/reel.mp4</span>
+                            </div>
+                            <div class="row-flex" style="flex-wrap: wrap; gap: 8px; margin-top: 4px;">
+                                <a id="downloadReelBtn" href="" download class="btn btn-primary" style="flex: 1;">
+                                    <span>📥</span> Download Reel (.mp4)
+                                </a>
+                                <button class="btn btn-accent" id="openPlayerBtn">
+                                    <span>▶</span> Play in Windows
+                                </button>
+                                <button class="btn" id="revealReelBtn">
+                                    <span>📂</span> Reveal in reels/
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- Snapshots Result -->
@@ -1758,11 +1874,11 @@ def get_ui_html() -> str:
                             target.h = nh;
                         } else if (activeCropHandle === "ne") {
                             target.w = Math.max(60, Math.min(canvas.width - initialCrop.x, initialCrop.w + dx));
-                            const nh = Math.max(60, Math.min(initialCrop.y + initialCrop.h, initialCrop.h - dy));
+                            const nh = Math.max(60, initialCrop.h - dy);
                             target.y = Math.max(0, initialCrop.y + (initialCrop.h - nh));
                             target.h = nh;
                         } else if (activeCropHandle === "sw") {
-                            const nw = Math.max(60, Math.min(initialCrop.x + initialCrop.w, initialCrop.w - dx));
+                            const nw = Math.max(60, initialCrop.w - dx);
                             target.x = Math.max(0, initialCrop.x + (initialCrop.w - nw));
                             target.w = nw;
                             target.h = Math.max(60, Math.min(canvas.height - initialCrop.y, initialCrop.h + dy));
@@ -1867,7 +1983,8 @@ def get_ui_html() -> str:
                                 t.h = nh;
                             } else if (activeElHandle === "sw") {
                                 const nw = Math.max(100, elInitialPos.w - dx);
-                                t.x = Math.max(0, elInitialPos.x + (elInitialPos.w - nw));
+                                targetX = elInitialPos.x + (elInitialPos.w - nw);
+                                t.x = Math.max(0, targetX);
                                 t.w = nw;
                                 t.h = Math.max(60, Math.min(1920 - elInitialPos.y, elInitialPos.h + dy));
                             }
@@ -2074,7 +2191,7 @@ def get_ui_html() -> str:
             return parseFloat(tStr) || 0.0;
         }
 
-        // Snapshot Preview & Render Actions
+        // Snapshot Preview
         async function triggerPreview() {
             const vpath = document.getElementById("videoPath").value.trim();
             if (!vpath) return alert("Please enter video path first");
@@ -2125,13 +2242,30 @@ def get_ui_html() -> str:
             }
         }
 
+        // Full AMD GPU Render with In-Studio Player Display
         async function triggerRender() {
             const vpath = document.getElementById("videoPath").value.trim();
             if (!vpath) return alert("Please enter video path first");
 
             const btn = document.getElementById("renderBtn");
-            btn.innerText = "⏳ Rendering on AMD GPU...";
+            btn.innerHTML = `<span>⏳</span> Rendering...`;
             btn.disabled = true;
+
+            const renderCard = document.getElementById("renderCard");
+            const loadingState = document.getElementById("renderLoadingState");
+            const successState = document.getElementById("renderSuccessState");
+            const timerText = document.getElementById("renderTimerText");
+            const progressBar = document.getElementById("renderProgressBar");
+
+            renderCard.style.display = "block";
+            loadingState.style.display = "flex";
+            successState.style.display = "none";
+            progressBar.style.width = "25%";
+
+            const t0 = Date.now();
+            const timerInterval = setInterval(() => {
+                timerText.innerText = ((Date.now() - t0) / 1000).toFixed(1) + "s";
+            }, 100);
 
             const payload = {
                 video: vpath,
@@ -2161,20 +2295,53 @@ def get_ui_html() -> str:
                 const pollInterval = setInterval(async () => {
                     const sRes = await fetch(`/api/status?id=${jobId}`);
                     const sData = await sRes.json();
-                    if (sData.status === "done") {
+
+                    if (sData.status === "rendering") {
+                        progressBar.style.width = "75%";
+                    } else if (sData.status === "done") {
                         clearInterval(pollInterval);
+                        clearInterval(timerInterval);
+                        progressBar.style.width = "100%";
+
                         btn.innerHTML = "<span>🚀</span> Render Reel (AMD AMF GPU)";
                         btn.disabled = false;
-                        alert(`🎉 Reel rendered successfully in ${sData.elapsed}s (${sData.size_mb} MB)!\nOpening video...`);
-                        window.open(sData.download_url, "_blank");
+
+                        loadingState.style.display = "none";
+                        successState.style.display = "flex";
+
+                        // Setup video player
+                        const player = document.getElementById("renderedPlayer");
+                        player.src = sData.download_url;
+                        player.load();
+                        player.play().catch(() => {});
+
+                        document.getElementById("renderedFileName").innerText = sData.out_file;
+                        document.getElementById("renderedFileLoc").innerText = `reels/${sData.out_file}`;
+                        document.getElementById("renderStatsPill").innerText = `${sData.elapsed}s • ${sData.size_mb} MB`;
+
+                        const dlBtn = document.getElementById("downloadReelBtn");
+                        dlBtn.href = sData.download_url;
+                        dlBtn.download = sData.out_file;
+
+                        document.getElementById("revealReelBtn").onclick = () => {
+                            fetch(`/api/reveal?file=${encodeURIComponent(sData.out_file)}`);
+                        };
+                        document.getElementById("openPlayerBtn").onclick = () => {
+                            fetch(`/api/open?file=${encodeURIComponent(sData.out_file)}`);
+                        };
+
+                        renderCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                     } else if (sData.status === "error") {
                         clearInterval(pollInterval);
+                        clearInterval(timerInterval);
                         btn.innerHTML = "<span>🚀</span> Render Reel (AMD AMF GPU)";
                         btn.disabled = false;
+                        loadingState.style.display = "none";
                         alert("❌ Render failed: " + sData.error);
                     }
-                }, 800);
+                }, 600);
             } catch (e) {
+                clearInterval(timerInterval);
                 alert("Render error: " + e.message);
                 btn.disabled = false;
             }

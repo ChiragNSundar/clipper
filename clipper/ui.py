@@ -247,9 +247,42 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
             self.handle_render(payload)
         elif path == "/api/batch_render":
             self.handle_batch_render(payload)
+        elif path == "/api/upload_sticker":
+            self.handle_upload_sticker(payload)
         else:
             self.send_response(404)
             self.end_headers()
+
+    def handle_upload_sticker(self, payload):
+        import base64
+        import re
+        filename = payload.get("filename", "sticker.png")
+        data_base64 = payload.get("data_base64", "")
+        if not data_base64:
+            self.send_json({"error": "No image data provided"}, status=400)
+            return
+
+        if "," in data_base64:
+            data_base64 = data_base64.split(",", 1)[1]
+
+        try:
+            img_bytes = base64.b64decode(data_base64)
+            clean_name = re.sub(r"[^a-zA-Z0-9_.-]", "_", os.path.basename(filename))
+            if not clean_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                clean_name += ".png"
+            os.makedirs(STICKERS_DIR, exist_ok=True)
+            save_path = os.path.join(STICKERS_DIR, clean_name)
+            with open(save_path, "wb") as f:
+                f.write(img_bytes)
+            name = os.path.splitext(clean_name)[0].replace("_sticker", "")
+            self.send_json({
+                "status": "ok",
+                "filename": clean_name,
+                "name": name,
+                "url": f"/stickers/{clean_name}"
+            })
+        except Exception as e:
+            self.send_json({"error": str(e)}, status=500)
 
     def handle_preview(self, payload):
         video = payload.get("video")
@@ -282,6 +315,24 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
         card_size = tuple(payload["card_size"]) if payload.get("card_size") and len(payload["card_size"]) == 2 else None
         sticker_pos = tuple(payload["sticker_pos"]) if payload.get("sticker_pos") and len(payload["sticker_pos"]) == 4 else None
 
+        # Punch zoom cues
+        punch_cues = []
+        raw_punches = payload.get("punch_cues", [])
+        if raw_punches:
+            for p in raw_punches:
+                if len(p) >= 2:
+                    punch_cues.append((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 1.25))
+
+        progress_bar = bool(payload.get("progress_bar", False))
+        progress_bar_color = payload.get("progress_bar_color", "0xff5e00@1.0")
+
+        # Subtitles & Emojis
+        sub_text = payload.get("sub_text", None)
+        sub_anim = payload.get("sub_anim", "pop")
+        inject_emojis = bool(payload.get("inject_emojis", False))
+        pacing_mode = payload.get("pacing_mode", "phrases")
+        margin_v = int(payload.get("margin_v", 260))
+
         job_prefix = f"prev_{int(time.time()*1000)}"
         out_base = os.path.join(PREVIEWS_DIR, f"{job_prefix}.mp4")
 
@@ -302,6 +353,14 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 sticker_path=sticker,
                 sticker_pos=sticker_pos,
                 sticker_time=sticker_time,
+                punch_cues=punch_cues if punch_cues else None,
+                progress_bar=progress_bar,
+                progress_bar_color=progress_bar_color,
+                sub_text=sub_text,
+                sub_anim=sub_anim,
+                inject_emojis=inject_emojis,
+                pacing_mode=pacing_mode,
+                margin_v=margin_v,
                 prefer_gpu=True,
                 preview_mode=True
             )
@@ -361,6 +420,24 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                 card_size = tuple(payload["card_size"]) if payload.get("card_size") and len(payload["card_size"]) == 2 else None
                 sticker_pos = tuple(payload["sticker_pos"]) if payload.get("sticker_pos") and len(payload["sticker_pos"]) == 4 else None
 
+                # Punch zoom cues
+                punch_cues = []
+                raw_punches = payload.get("punch_cues", [])
+                if raw_punches:
+                    for p in raw_punches:
+                        if len(p) >= 2:
+                            punch_cues.append((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 1.25))
+
+                progress_bar = bool(payload.get("progress_bar", False))
+                progress_bar_color = payload.get("progress_bar_color", "0xff5e00@1.0")
+
+                # Subtitles & Emojis
+                sub_text = payload.get("sub_text", None)
+                sub_anim = payload.get("sub_anim", "pop")
+                inject_emojis = bool(payload.get("inject_emojis", False))
+                pacing_mode = payload.get("pacing_mode", "phrases")
+                margin_v = int(payload.get("margin_v", 260))
+
                 sfx_cues = []
                 sfx_raw = payload.get("sfx", None)
                 if sfx_raw:
@@ -383,6 +460,14 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                     sticker_path=sticker,
                     sticker_pos=sticker_pos,
                     sticker_time=sticker_time,
+                    punch_cues=punch_cues if punch_cues else None,
+                    progress_bar=progress_bar,
+                    progress_bar_color=progress_bar_color,
+                    sub_text=sub_text,
+                    sub_anim=sub_anim,
+                    inject_emojis=inject_emojis,
+                    pacing_mode=pacing_mode,
+                    margin_v=margin_v,
                     sfx_cues=sfx_cues if sfx_cues else None,
                     prefer_gpu=True
                 )
@@ -452,6 +537,11 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                     c_size = tuple(r["card_size"]) if r.get("card_size") and len(r["card_size"]) == 2 else None
                     s_pos = tuple(r["sticker_pos"]) if r.get("sticker_pos") and len(r["sticker_pos"]) == 4 else None
 
+                    p_cues = []
+                    for p in r.get("punch_cues", []):
+                        if len(p) >= 2:
+                            p_cues.append((float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 1.25))
+
                     render_reel(
                         input_video=r["video"],
                         output_video=out_path,
@@ -468,6 +558,14 @@ class ClipperRequestHandler(BaseHTTPRequestHandler):
                         sticker_path=r.get("sticker", None),
                         sticker_pos=s_pos,
                         sticker_time=s_time,
+                        punch_cues=p_cues if p_cues else None,
+                        progress_bar=bool(r.get("progress_bar", False)),
+                        progress_bar_color=r.get("progress_bar_color", "0xff5e00@1.0"),
+                        sub_text=r.get("sub_text", None),
+                        sub_anim=r.get("sub_anim", "pop"),
+                        inject_emojis=bool(r.get("inject_emojis", False)),
+                        pacing_mode=r.get("pacing_mode", "phrases"),
+                        margin_v=int(r.get("margin_v", 260)),
                         prefer_gpu=True
                     )
                     BATCH_JOBS[batch_id]["completed"].append({
@@ -1121,16 +1219,31 @@ def get_ui_html() -> str:
             background-position: center;
             display: none;
         }
-        .phone-sticker {
+        .phone-sticker-wrapper {
+            position: absolute;
             left: 95px;
             top: 48px;
             width: 80px;
             height: 80px;
+            display: none;
+            cursor: move;
+            z-index: 25;
+            user-select: none;
+            box-sizing: border-box;
+        }
+        .phone-sticker-wrapper .phone-sticker-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
             border-radius: 16px;
             border: 2px solid white;
             box-shadow: 0 6px 20px rgba(0,0,0,0.7);
-            display: none;
-            object-fit: cover;
+            display: block;
+            pointer-events: none;
+        }
+        .phone-mockup.drag-over {
+            border-color: var(--accent-flame) !important;
+            box-shadow: 0 0 35px var(--accent-flame-glow) !important;
         }
         .phone-subs {
             left: 15px;
@@ -1402,6 +1515,12 @@ def get_ui_html() -> str:
                         <button class="btn btn-sm" onclick="jumpToCut('in')" aria-label="Jump to cut start">[ Jump In</button>
                         <button class="btn btn-sm" onclick="jumpToCut('out')" aria-label="Jump to cut end">Jump Out ]</button>
                     </div>
+                    <div class="row-flex" style="gap: 8px; align-items: center;">
+                        <button type="button" class="btn btn-sm btn-accent" id="punchZoomBtn" onclick="addPunchZoomCue()" title="Punch in 1.25x camera zoom at current playhead (Hotkey: Z)" aria-label="Add punch zoom cue (Hotkey: Z)">
+                            <span class="hotkey-pill" aria-hidden="true" style="background: rgba(0, 240, 255, 0.2); border-color: rgba(0, 240, 255, 0.4); color: #00f0ff;">Z</span> 🔍 Punch Zoom (1.25x)
+                        </button>
+                        <div id="punchZoomList" class="row-flex" style="flex-wrap: wrap; gap: 4px; align-items: center;"></div>
+                    </div>
                 </div>
             </div>
 
@@ -1463,12 +1582,14 @@ def get_ui_html() -> str:
                         <div class="el-handle handle-se" data-layer="banner" data-dir="se"></div>
                     </div>
 
-                    <!-- Meme Sticker (Freeform Drag & Scale) -->
-                    <img class="canvas-el phone-sticker" id="phoneSticker" src="" alt="sticker" data-layer="sticker">
-                    <div class="el-handle handle-nw" id="stkHandleNW" data-layer="sticker" data-dir="nw"></div>
-                    <div class="el-handle handle-ne" id="stkHandleNE" data-layer="sticker" data-dir="ne"></div>
-                    <div class="el-handle handle-sw" id="stkHandleSW" data-layer="sticker" data-dir="sw"></div>
-                    <div class="el-handle handle-se" id="stkHandleSE" data-layer="sticker" data-dir="se"></div>
+                    <!-- Meme Sticker (Freeform 2D Drag & Scale Wrapper) -->
+                    <div class="canvas-el phone-sticker-wrapper" id="phoneStickerWrapper" data-layer="sticker">
+                        <img class="phone-sticker-img" id="phoneSticker" src="" alt="sticker">
+                        <div class="el-handle handle-nw" data-layer="sticker" data-dir="nw"></div>
+                        <div class="el-handle handle-ne" data-layer="sticker" data-dir="ne"></div>
+                        <div class="el-handle handle-sw" data-layer="sticker" data-dir="sw"></div>
+                        <div class="el-handle handle-se" data-layer="sticker" data-dir="se"></div>
+                    </div>
 
                     <!-- Main Video Content Card (Freeform Drag & Scale) -->
                     <div class="canvas-el phone-card" id="phoneCard" data-layer="card">
@@ -1528,22 +1649,40 @@ def get_ui_html() -> str:
                         </div>
                         <div class="input-group" style="flex: 1;">
                             <label for="subAnimSelect" class="input-label">Subtitle Animation</label>
-                            <select id="subAnimSelect" aria-label="Subtitle animation style">
+                            <select id="subAnimSelect" onchange="updateCliCommand()" aria-label="Subtitle animation style">
                                 <option value="pop" selected>Pop (Scale Pop)</option>
+                                <option value="hormozi">Hormozi (Neon Pop + Emojis)</option>
                                 <option value="bounce">Bounce (Rubber-band)</option>
+                                <option value="mrbeast">MrBeast (Elastic Pop)</option>
                                 <option value="shake">Shake (Punchline Wobble)</option>
                                 <option value="none">None (Static)</option>
                             </select>
                         </div>
                     </div>
 
+                    <!-- Kinetic & Progress Bar Toggles -->
+                    <div class="row-flex" style="flex-wrap: wrap; gap: 14px; margin-top: 2px;">
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--text-main);">
+                            <input type="checkbox" id="injectEmojisCheck" checked onchange="updateCliCommand()">
+                            <span>Contextual Emojis (🔥 💸 💀 🤣 🤡 🧢 🐐 💣)</span>
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--text-main);">
+                            <input type="checkbox" id="progressBarCheck" checked onchange="updateCliCommand()">
+                            <span>Animated Reel Progress Bar (60fps)</span>
+                        </label>
+                    </div>
+
                     <div class="row-flex">
                         <div class="input-group" style="flex: 1;">
                             <label for="stickerSelect" class="input-label">Sticker Image</label>
-                            <select id="stickerSelect" onchange="updateStickerPreview()" aria-label="Select sticker overlay">
-                                <option value="" selected>None</option>
-                                <option value="modi">Modi (modi_sticker.png)</option>
-                            </select>
+                            <div class="row-flex" style="gap: 8px;">
+                                <select id="stickerSelect" onchange="updateStickerPreview()" aria-label="Select sticker overlay" style="flex: 1;">
+                                    <option value="" selected>None</option>
+                                    <option value="modi">Modi (modi_sticker.png)</option>
+                                </select>
+                                <input type="file" id="stickerFileInput" accept="image/*" style="display: none;" onchange="onStickerFileSelected(this)">
+                                <button type="button" class="btn btn-sm" onclick="document.getElementById('stickerFileInput').click()" style="padding: 6px 10px; font-size: 0.78rem;" title="Upload custom sticker from PC (or drag & drop directly onto phone simulator)">📁 Upload</button>
+                            </div>
                         </div>
                         <div class="input-group" style="flex: 1;">
                             <label for="stickerTime" class="input-label">Sticker Time Window</label>
@@ -1746,6 +1885,7 @@ def get_ui_html() -> str:
             initScrubber();
             initSourceCropInteractions();
             initFreeformCanvasInteractions();
+            initStickerDragAndDrop();
             initHotkeys();
             updateSubtitleDisplay();
             updatePhoneSimulator();
@@ -1823,9 +1963,10 @@ def get_ui_html() -> str:
             }
         }
 
-        // Subtitle text live update
+        // Subtitle text live update (Strip raw ASS tags like {\c&H...&} so preview is clean)
         function updateSubtitleDisplay() {
-            const text = document.getElementById("subTextInput").value.trim() || "SACHHA SANATANI";
+            let text = document.getElementById("subTextInput").value || "SACHHA SANATANI";
+            text = text.replace(/\{[^}]*\}/g, "").trim() || "SACHHA SANATANI";
             const words = text.split(/\s+/);
             let html = "";
             if (words.length > 0) {
@@ -1963,12 +2104,15 @@ def get_ui_html() -> str:
             updateCliCommand();
         }
 
-        // Keyboard Shortcuts (I, O, Space, Arrow keys)
+        // Keyboard Shortcuts (Z for Punch Zoom, I/O for Mark In/Out, Space, Arrow keys)
         function initHotkeys() {
             window.addEventListener("keydown", (e) => {
                 if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
 
-                if (e.key === "i" || e.key === "I") {
+                if (e.key === "z" || e.key === "Z") {
+                    e.preventDefault();
+                    addPunchZoomCue();
+                } else if (e.key === "i" || e.key === "I") {
                     markIn();
                 } else if (e.key === "o" || e.key === "O") {
                     markOut();
@@ -1977,10 +2121,40 @@ def get_ui_html() -> str:
                     togglePlayPreview();
                 } else if (e.key === "ArrowLeft") {
                     e.preventDefault();
-                    stepFrame(e.shiftKey ? -1.0 : -0.1);
+                    if (selectedCanvasLayer && canvasTransforms[selectedCanvasLayer]) {
+                        const step = e.shiftKey ? 16 : 4;
+                        canvasTransforms[selectedCanvasLayer].x = Math.max(0, canvasTransforms[selectedCanvasLayer].x - step);
+                        applyCanvasTransformsDOM();
+                        updateCliCommand();
+                    } else {
+                        stepFrame(e.shiftKey ? -1.0 : -0.1);
+                    }
                 } else if (e.key === "ArrowRight") {
                     e.preventDefault();
-                    stepFrame(e.shiftKey ? 1.0 : 0.1);
+                    if (selectedCanvasLayer && canvasTransforms[selectedCanvasLayer]) {
+                        const step = e.shiftKey ? 16 : 4;
+                        canvasTransforms[selectedCanvasLayer].x = Math.min(1080 - canvasTransforms[selectedCanvasLayer].w, canvasTransforms[selectedCanvasLayer].x + step);
+                        applyCanvasTransformsDOM();
+                        updateCliCommand();
+                    } else {
+                        stepFrame(e.shiftKey ? 1.0 : 0.1);
+                    }
+                } else if (e.key === "ArrowUp") {
+                    if (selectedCanvasLayer && canvasTransforms[selectedCanvasLayer]) {
+                        e.preventDefault();
+                        const step = e.shiftKey ? 16 : 4;
+                        canvasTransforms[selectedCanvasLayer].y = Math.max(0, canvasTransforms[selectedCanvasLayer].y - step);
+                        applyCanvasTransformsDOM();
+                        updateCliCommand();
+                    }
+                } else if (e.key === "ArrowDown") {
+                    if (selectedCanvasLayer && canvasTransforms[selectedCanvasLayer]) {
+                        e.preventDefault();
+                        const step = e.shiftKey ? 16 : 4;
+                        canvasTransforms[selectedCanvasLayer].y = Math.min(1920 - canvasTransforms[selectedCanvasLayer].h, canvasTransforms[selectedCanvasLayer].y + step);
+                        applyCanvasTransformsDOM();
+                        updateCliCommand();
+                    }
                 } else if (e.key === "[") {
                     jumpToCut('in');
                 } else if (e.key === "]") {
@@ -2220,13 +2394,15 @@ def get_ui_html() -> str:
             cEl.style.width = Math.round(cT.w * S) + "px";
             cEl.style.height = Math.round(cT.h * S) + "px";
 
-            // Sticker
-            const sEl = document.getElementById("phoneSticker");
-            const sT = canvasTransforms.sticker;
-            sEl.style.left = Math.round(sT.x * S) + "px";
-            sEl.style.top = Math.round(sT.y * S) + "px";
-            sEl.style.width = Math.round(sT.w * S) + "px";
-            sEl.style.height = Math.round(sT.h * S) + "px";
+            // Sticker (2D Freeform Move & Resize Wrapper)
+            const sWrapper = document.getElementById("phoneStickerWrapper");
+            if (sWrapper) {
+                const sT = canvasTransforms.sticker;
+                sWrapper.style.left = Math.round(sT.x * S) + "px";
+                sWrapper.style.top = Math.round(sT.y * S) + "px";
+                sWrapper.style.width = Math.round(sT.w * S) + "px";
+                sWrapper.style.height = Math.round(sT.h * S) + "px";
+            }
 
             // Banner
             const bEl = document.getElementById("phoneBanner");
@@ -2241,6 +2417,111 @@ def get_ui_html() -> str:
             subEl.style.left = Math.round(subT.x * S) + "px";
             subEl.style.top = Math.round(subT.y * S) + "px";
             subEl.style.width = Math.round(subT.w * S) + "px";
+        }
+
+        // Punch Zoom State & Helpers
+        let punchCues = [];
+
+        function addPunchZoomCue() {
+            const currT = Math.max(cutStart, Math.min(cutEnd, currentTimestamp));
+            const startT = Math.round(currT * 10) / 10;
+            const endT = Math.round(Math.min(cutEnd, startT + 1.5) * 10) / 10;
+            if (endT <= startT) return;
+            punchCues.push({
+                id: Date.now(),
+                start: startT,
+                end: endT,
+                factor: 1.25
+            });
+            renderPunchCues();
+            updateCliCommand();
+        }
+
+        function removePunchCue(id) {
+            punchCues = punchCues.filter(c => c.id !== id);
+            renderPunchCues();
+            updateCliCommand();
+        }
+
+        function renderPunchCues() {
+            const list = document.getElementById("punchZoomList");
+            if (!list) return;
+            list.innerHTML = "";
+            punchCues.forEach(c => {
+                const chip = document.createElement("span");
+                chip.style.cssText = "display: inline-flex; align-items: center; gap: 4px; background: rgba(0, 240, 255, 0.15); border: 1px solid rgba(0, 240, 255, 0.4); color: #00f0ff; border-radius: 4px; padding: 2px 6px; font-size: 0.72rem; font-family: 'JetBrains Mono', monospace;";
+                chip.innerHTML = `🔍 ${c.start.toFixed(1)}s-${c.end.toFixed(1)}s <button type="button" onclick="removePunchCue(${c.id})" style="background:none; border:none; color:#ff4444; cursor:pointer; font-size:0.8rem; padding:0 2px; line-height:1;" aria-label="Remove cue">×</button>`;
+                list.appendChild(chip);
+            });
+        }
+
+        // Direct Desktop Drag-and-Drop Image Upload
+        function initStickerDragAndDrop() {
+            const mockup = document.getElementById("phoneMockup");
+            if (!mockup) return;
+            mockup.addEventListener("dragover", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                mockup.classList.add("drag-over");
+            });
+            mockup.addEventListener("dragleave", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                mockup.classList.remove("drag-over");
+            });
+            mockup.addEventListener("drop", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                mockup.classList.remove("drag-over");
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    handleStickerUpload(e.dataTransfer.files[0]);
+                }
+            });
+        }
+
+        function onStickerFileSelected(input) {
+            if (input.files && input.files.length > 0) {
+                handleStickerUpload(input.files[0]);
+            }
+        }
+
+        async function handleStickerUpload(file) {
+            if (!file.type.startsWith("image/")) {
+                alert("Please drop or select an image file (PNG, JPG, WEBP)");
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const base64Data = e.target.result;
+                try {
+                    const res = await fetch("/api/upload_sticker", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            filename: file.name,
+                            data_base64: base64Data
+                        })
+                    });
+                    const data = await res.json();
+                    if (data.status === "ok") {
+                        const sel = document.getElementById("stickerSelect");
+                        let opt = sel.querySelector(`option[value="${data.name}"]`);
+                        if (!opt) {
+                            opt = document.createElement("option");
+                            opt.value = data.name;
+                            opt.innerText = `${data.name} (${data.filename})`;
+                            sel.appendChild(opt);
+                        }
+                        sel.value = data.name;
+                        updateStickerPreview();
+                    } else {
+                        alert("Upload failed: " + (data.error || "Unknown error"));
+                    }
+                } catch (err) {
+                    alert("Upload error: " + err);
+                }
+            };
+            reader.readAsDataURL(file);
         }
 
         function centerCanvasElement(layer) {
@@ -2322,13 +2603,16 @@ def get_ui_html() -> str:
 
         function updateStickerPreview() {
             const sName = document.getElementById("stickerSelect").value;
+            const sWrapper = document.getElementById("phoneStickerWrapper");
             const stkImg = document.getElementById("phoneSticker");
             if (sName) {
-                stkImg.src = `/stickers/${sName}_sticker.png`;
-                stkImg.style.display = "block";
+                stkImg.src = sName.includes(".") ? `/stickers/${sName}` : `/stickers/${sName}_sticker.png`;
+                stkImg.onerror = () => { stkImg.src = `/stickers/${sName}`; };
+                if (sWrapper) sWrapper.style.display = "block";
             } else {
-                stkImg.style.display = "none";
+                if (sWrapper) sWrapper.style.display = "none";
             }
+            applyCanvasTransformsDOM();
             updateCliCommand();
         }
 
@@ -2354,6 +2638,14 @@ def get_ui_html() -> str:
             if (stk) cmd += ` --sticker ${stk}`;
             if (stkTime) cmd += ` --sticker-time ${stkTime}`;
             if (anim !== "pop") cmd += ` --anim ${anim}`;
+            const punchStr = punchCues.map(c => `${c.start.toFixed(1)}-${c.end.toFixed(1)}`).join(",");
+            if (punchStr) cmd += ` --punch-zoom "${punchStr}"`;
+            if (document.getElementById("progressBarCheck") && document.getElementById("progressBarCheck").checked) {
+                cmd += ` --progress-bar`;
+            }
+            if (document.getElementById("injectEmojisCheck") && document.getElementById("injectEmojisCheck").checked) {
+                cmd += ` --emojis`;
+            }
             cmd += ` --gpu`;
 
             document.getElementById("cliCommandBox").innerText = cmd;
@@ -2403,7 +2695,15 @@ def get_ui_html() -> str:
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
                 start_time: cutStart,
-                duration: Math.max(1.0, cutEnd - cutStart)
+                duration: Math.max(1.0, cutEnd - cutStart),
+                punch_cues: punchCues.map(c => [c.start, c.end, c.factor]),
+                progress_bar: document.getElementById("progressBarCheck") ? document.getElementById("progressBarCheck").checked : false,
+                progress_bar_color: "0xff5e00@1.0",
+                sub_text: document.getElementById("subTextInput").value.replace(/\{[^}]*\}/g, "").trim(),
+                sub_anim: document.getElementById("subAnimSelect").value,
+                inject_emojis: document.getElementById("injectEmojisCheck") ? document.getElementById("injectEmojisCheck").checked : false,
+                pacing_mode: document.getElementById("subAnimSelect").value,
+                margin_v: Math.max(40, Math.round(1920 - canvasTransforms.subs.y - canvasTransforms.subs.h))
             };
 
             try {
@@ -2471,7 +2771,15 @@ def get_ui_html() -> str:
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
                 start_time: cutStart,
-                duration: Math.max(1.0, cutEnd - cutStart)
+                duration: Math.max(1.0, cutEnd - cutStart),
+                punch_cues: punchCues.map(c => [c.start, c.end, c.factor]),
+                progress_bar: document.getElementById("progressBarCheck") ? document.getElementById("progressBarCheck").checked : false,
+                progress_bar_color: "0xff5e00@1.0",
+                sub_text: document.getElementById("subTextInput").value.replace(/\{[^}]*\}/g, "").trim(),
+                sub_anim: document.getElementById("subAnimSelect").value,
+                inject_emojis: document.getElementById("injectEmojisCheck") ? document.getElementById("injectEmojisCheck").checked : false,
+                pacing_mode: document.getElementById("subAnimSelect").value,
+                margin_v: Math.max(40, Math.round(1920 - canvasTransforms.subs.y - canvasTransforms.subs.h))
             };
 
             try {
@@ -2562,6 +2870,14 @@ def get_ui_html() -> str:
                 banner_color: document.getElementById("bannerColorHex").value,
                 sticker: document.getElementById("stickerSelect").value || null,
                 sticker_time: document.getElementById("stickerTime").value ? document.getElementById("stickerTime").value.split("-").map(Number) : null,
+                punch_cues: punchCues.map(c => [c.start, c.end, c.factor]),
+                progress_bar: document.getElementById("progressBarCheck") ? document.getElementById("progressBarCheck").checked : false,
+                progress_bar_color: "0xff5e00@1.0",
+                sub_text: document.getElementById("subTextInput").value.replace(/\{[^}]*\}/g, "").trim(),
+                sub_anim: document.getElementById("subAnimSelect").value,
+                inject_emojis: document.getElementById("injectEmojisCheck") ? document.getElementById("injectEmojisCheck").checked : false,
+                pacing_mode: document.getElementById("subAnimSelect").value,
+                margin_v: Math.max(40, Math.round(1920 - canvasTransforms.subs.y - canvasTransforms.subs.h)),
                 status: "Queued"
             };
 

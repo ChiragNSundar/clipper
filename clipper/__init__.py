@@ -10,7 +10,13 @@ from .config import (
 from .subtitles import build_ass_script, censor_text, correct_slang, extract_censor_bleep_cues, get_animation_tags
 from .transcribe import extract_audio, transcribe_audio
 from .emojis import KEYWORD_EMOJI_MAP, find_keyword_emoji, build_kinetic_ass_dialogues
-from .effects import build_punch_zoom_filter, build_progress_bar_filter
+from .effects import (
+    build_punch_zoom_filter,
+    build_progress_bar_filter,
+    analyze_audio_beats,
+    build_beat_reactive_filter,
+    build_vibe_filter
+)
 from .layouts import (
     create_banner_and_sticker_template,
     create_ambient_card_template,

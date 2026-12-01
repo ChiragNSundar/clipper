@@ -14,7 +14,15 @@ from .layouts import (
     create_discord_game_template
 )
 from .subtitles import build_ass_script
-from .effects import build_punch_zoom_filter, build_progress_bar_filter
+from .effects import (
+    build_punch_zoom_filter,
+    build_progress_bar_filter,
+    analyze_audio_beats,
+    build_beat_pulse_expr,
+    build_beat_reactive_filter,
+    build_beat_sendcmd_script,
+    build_vibe_filter
+)
 
 def probe_video(video_path: str) -> dict:
     """Probe video file and return stream details."""
@@ -39,9 +47,54 @@ def probe_video(video_path: str) -> dict:
 def download_youtube_section(url: str, start_time: float, duration: float, out_path: str) -> str:
     """
     Directly download only the required section from a YouTube stream via yt-dlp.
-    Avoids downloading entire multi-gigabyte vods.
+    Handles both regular VODs (--download-sections) and post-live DASH fragment streams.
     """
+    import urllib.request
     end_time = start_time + duration
+    print(f"[Clipper] Probing stream section {start_time}s to {end_time}s from {url}...")
+
+    try:
+        info_raw = subprocess.check_output(
+            [sys.executable, "-m", "yt_dlp", "--no-warnings", "-J", url],
+            text=True
+        )
+        info = json.loads(info_raw)
+        if info.get("live_status") == "post_live":
+            fmts = info.get("formats", [])
+            v_fmt = next((f for f in fmts if f.get("format_id") == "299" and f.get("fragments")), None)
+            if not v_fmt:
+                v_fmt = next((f for f in reversed(fmts) if f.get("vcodec", "none") != "none" and (f.get("height") or 0) <= 1080 and f.get("fragments")), None)
+            a_fmt = next((f for f in fmts if f.get("format_id") == "140" and f.get("fragments")), None)
+            if not a_fmt:
+                a_fmt = next((f for f in reversed(fmts) if f.get("acodec", "none") != "none" and f.get("vcodec", "none") == "none" and f.get("fragments")), None)
+
+            if v_fmt and a_fmt:
+                total_dur = float(info.get("duration") or 3600.0)
+                n_frags = len(v_fmt["fragments"])
+                frag_sec = max(1.0, total_dur / n_frags)
+                s_idx = max(0, int(start_time / frag_sec) - 1)
+                e_idx = min(n_frags, int(end_time / frag_sec) + 2)
+                local_ss = max(0.0, start_time - (s_idx * frag_sec))
+                print(f"[Clipper] Post-live DASH stream detected; fetching fragments {s_idx}..{e_idx - 1}...")
+                with tempfile.TemporaryDirectory() as dl_tmp:
+                    vp = os.path.join(dl_tmp, "v.mp4")
+                    ap = os.path.join(dl_tmp, "a.m4a")
+                    with open(vp, "wb") as fv:
+                        for frag in v_fmt["fragments"][s_idx:e_idx]:
+                            fv.write(urllib.request.urlopen(frag["url"]).read())
+                    with open(ap, "wb") as fa:
+                        for frag in a_fmt["fragments"][s_idx:e_idx]:
+                            fa.write(urllib.request.urlopen(frag["url"]).read())
+                    subprocess.run([
+                        FFMPEG, "-y", "-i", vp, "-i", ap,
+                        "-ss", str(local_ss), "-t", str(duration),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+                        "-c:a", "aac", "-b:a", "192k", out_path
+                    ], check=True, capture_output=True)
+                return out_path
+    except Exception as e:
+        print(f"[Clipper Warning] Post-live DASH check fell back to yt-dlp sections: {e}")
+
     cmd = [
         sys.executable, "-m", "yt_dlp",
         "--ffmpeg-location", GYAN_FFMPEG_DIR,
@@ -112,6 +165,8 @@ def render_reel(
     punch_cues: list = None,     # list of (start_t, end_t, zoom_factor) for punch-in keyframes
     progress_bar: bool = False,  # Animated bottom progress bar across clip duration
     progress_bar_color: str = "0xff5e00@1.0", # Color of animated progress bar
+    vibe: str = None,            # Visual color/grain aesthetic preset (e.g. 'house_of_balloons')
+    beat_reactive: bool = False, # Audio-reactive zoom/sway/flash synced to music beats
     sfx_cues: list = None,       # list of (timestamp_sec, sfx_name_or_path, volume)
     prefer_gpu: bool = True,     # Enable AMD GPU AMF hardware encoder
     preview_mode: bool = False,  # Generate preview snapshot frames instead of full render
@@ -270,7 +325,8 @@ def render_reel(
 
             if progress_bar:
                 eff_dur = float(duration) if duration else 30.0
-                fc_parts.append(f";{curr_v}{build_progress_bar_filter(eff_dur, height=8, color=progress_bar_color)}[v_pb]")
+                pb_col = "0xeaeae6@0.85" if (vibe and vibe.lower() in ("house_of_balloons", "hob", "trilogy") and progress_bar_color == "0xff5e00@1.0") else progress_bar_color
+                fc_parts.append(f";{curr_v}{build_progress_bar_filter(eff_dur, height=8, color=pb_col)}[v_pb]")
                 curr_v = "[v_pb]"
 
             if safe_ass:
@@ -339,31 +395,77 @@ def render_reel(
 
             card_box = (card_x, card_y, card_w, card_h)
 
+            beat_data = None
+            if beat_reactive:
+                print("[Clipper] Analyzing audio beats for beat-reactive motion & lighting...")
+                beat_data = analyze_audio_beats(source_to_use, start_time=start_time, duration=duration)
+                print(f"[Clipper] Detected BPM: {beat_data['bpm']} ({len(beat_data['beats'])} beat hits)")
+
+            has_floating_sticker = bool(beat_reactive and sticker_path and os.path.exists(sticker_path) and not sticker_time)
+
             template_png = os.path.join(temp_dir, "temp_ambient_card_template.png")
             create_ambient_card_template(
                 out_path=template_png,
                 top_title=top_header,
-                banner_color=banner_color or (245, 120, 20, 255),
+                banner_color=banner_color or ((18, 18, 22, 245) if (vibe and vibe.lower() in ("house_of_balloons", "hob", "trilogy")) else (245, 120, 20, 255)),
                 card_box=card_box,
-                sticker_path=sticker_path if not sticker_time else None,
+                sticker_path=None if (sticker_time or has_floating_sticker) else sticker_path,
                 sticker_pos=sticker_pos
             )
             extra_inputs.extend(["-loop", "1", "-i", template_png])
 
-            if punch_cues:
-                fg_filter = f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,{build_punch_zoom_filter(card_w, card_h, punch_cues)},setsar=1[fg];"
-            else:
-                fg_filter = f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos,setsar=1[fg];"
+            fg_chain = [f"[0:v]crop={crop_expr},scale={card_w}:{card_h}:flags=lanczos"]
+            if beat_reactive and beat_data and beat_data["beats"]:
+                fg_chain.append(build_beat_reactive_filter(card_w, card_h, beat_data["beats"], beat_data["bpm"]))
+            elif punch_cues:
+                fg_chain.append(build_punch_zoom_filter(card_w, card_h, punch_cues))
+
+            if vibe:
+                fg_vibe = build_vibe_filter(vibe, is_bg=False)
+                if fg_vibe:
+                    if beat_reactive and beat_data and beat_data["beats"] and "eq@hob" in fg_vibe:
+                        sendcmd_path = os.path.join(temp_dir, "beat_sendcmd.txt")
+                        build_beat_sendcmd_script(beat_data["beats"], sendcmd_path, target_filter="eq@hob")
+                        safe_sendcmd = os.path.abspath(sendcmd_path).replace("\\", "/").replace(":", "\\:")
+                        fg_chain.append(f"sendcmd=f='{safe_sendcmd}'")
+                    fg_chain.append(fg_vibe)
+
+            fg_chain.append("setsar=1[fg];")
+            fg_filter = ",".join(fg_chain)
+
+            bg_vibe = build_vibe_filter(vibe, is_bg=True) if vibe else ""
+            bg_grade = bg_vibe if bg_vibe else f"drawbox=c=black@0.4:w={CANVAS_WIDTH}:h={CANVAS_HEIGHT}:t=fill"
 
             fc_parts = [
                 f"[0:v]scale={CANVAS_WIDTH}:{CANVAS_HEIGHT}:force_original_aspect_ratio=increase,"
-                f"crop={CANVAS_WIDTH}:{CANVAS_HEIGHT},boxblur=25:5,drawbox=c=black@0.4:w={CANVAS_WIDTH}:h={CANVAS_HEIGHT}:t=fill,setsar=1[bg];",
+                f"crop={CANVAS_WIDTH}:{CANVAS_HEIGHT},boxblur=28:5,{bg_grade},setsar=1[bg];",
                 fg_filter,
                 f"[bg][fg]overlay={card_x}:{card_y}[v_game];",
                 f"[v_game][1:v]overlay=0:0:shortest=1[v_tmpl]"
             ]
             curr_v = "[v_tmpl]"
             next_in_idx = 2
+
+            if has_floating_sticker:
+                stk_w = sticker_pos[2] if (sticker_pos and len(sticker_pos) > 2) else 360
+                stk_h = sticker_pos[3] if (sticker_pos and len(sticker_pos) > 3) else 360
+                stk_x = sticker_pos[0] if sticker_pos else (CANVAS_WIDTH - stk_w) // 2
+                stk_y = sticker_pos[1] if sticker_pos else sticker_pos_y
+
+                stk_float_png = os.path.join(temp_dir, "temp_sticker_float.png")
+                create_rounded_sticker_image(sticker_path, stk_float_png, size=(stk_w, stk_h))
+                extra_inputs.extend(["-loop", "1", "-i", stk_float_png])
+                float_in_idx = next_in_idx
+                next_in_idx += 1
+
+                if beat_data and beat_data["beats"]:
+                    pulse_expr = build_beat_pulse_expr(beat_data["beats"], decay_sec=0.30)
+                    sway_hz = (beat_data["bpm"] / 60.0) / (4.0 if beat_data["bpm"] > 105 else 2.0)
+                    y_expr = f"{stk_y - 20}-14*({pulse_expr})-6*sin(2*PI*t*{sway_hz:.3f})"
+                    fc_parts.append(f";{curr_v}[{float_in_idx}:v]overlay={stk_x - 20}:'{y_expr}':eval=frame:shortest=1[v_stk]")
+                else:
+                    fc_parts.append(f";{curr_v}[{float_in_idx}:v]overlay={stk_x - 20}:{stk_y - 20}:shortest=1[v_stk]")
+                curr_v = "[v_stk]"
 
             if has_timed_sticker:
                 stk_w = sticker_pos[2] if (sticker_pos and len(sticker_pos) > 2) else 360
@@ -382,7 +484,8 @@ def render_reel(
 
             if progress_bar:
                 eff_dur = float(duration) if duration else 30.0
-                fc_parts.append(f";{curr_v}{build_progress_bar_filter(eff_dur, height=8, color=progress_bar_color)}[v_pb]")
+                pb_col = "0xeaeae6@0.85" if (vibe and vibe.lower() in ("house_of_balloons", "hob", "trilogy") and progress_bar_color == "0xff5e00@1.0") else progress_bar_color
+                fc_parts.append(f";{curr_v}{build_progress_bar_filter(eff_dur, height=8, color=pb_col)}[v_pb]")
                 curr_v = "[v_pb]"
 
             if safe_ass:
@@ -408,12 +511,16 @@ def render_reel(
                 map_a = "0:a?"
 
             fc = "".join(fc_parts)
+            fc_script_path = os.path.join(temp_dir, "filter_complex.txt")
+            with open(fc_script_path, "w", encoding="utf-8") as f_fc:
+                f_fc.write(fc)
+
             cmd = [
                 FFMPEG, "-y",
                 *input_args,
                 *extra_inputs,
                 *sfx_inputs,
-                "-filter_complex", fc,
+                "-/filter_complex", fc_script_path,
                 "-map", map_v, "-map", map_a,
                 *video_codec_args,
                 "-c:a", "aac", "-b:a", "192k",
@@ -608,6 +715,9 @@ def render_reel(
             print(f"[Clipper Preview] Generating {len(times)} snapshot previews for {base_name}...")
             # Strip audio filter complex branches for pure visual frame extraction
             vf_clean = ";".join([part for part in fc.split(";") if not (":a" in part or "[a" in part or "amix" in part or "adelay" in part)])
+            vf_script_path = os.path.join(temp_dir, "preview_fc.txt")
+            with open(vf_script_path, "w", encoding="utf-8") as f_vf:
+                f_vf.write(vf_clean)
             for idx, pt in enumerate(times):
                 prev_img = os.path.join(preview_dir, f"{base_name}_preview_{idx+1}.jpg")
                 seek_t = (start_time or 0.0) + pt
@@ -616,7 +726,7 @@ def render_reel(
                     "-ss", str(seek_t),
                     "-i", source_to_use,
                     *extra_inputs,
-                    "-filter_complex", vf_clean,
+                    "-/filter_complex", vf_script_path,
                     "-map", map_v,
                     "-vframes", "1",
                     prev_img

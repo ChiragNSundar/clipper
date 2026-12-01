@@ -247,6 +247,8 @@ def main():
     p_render.add_argument("--pacing", choices=["phrases", "words", "rapid", "chunks"], default="phrases", help="Subtitle pacing mode")
     p_render.add_argument("--punch-zoom", help="Punch zoom cues e.g. '12.0-13.5' or '12.0-13.5:1.25,20.0-21.5:1.3'")
     p_render.add_argument("--progress-bar", action="store_true", help="Add animated 60fps horizontal progress bar at bottom of reel")
+    p_render.add_argument("--vibe", help="Visual aesthetic vibe preset (e.g. 'house_of_balloons' / 'hob')")
+    p_render.add_argument("--beat-reactive", action="store_true", help="Enable audio-reactive beat zoom, sway, and flash lighting")
     p_render.add_argument("--censor-bleep", action="store_true", help="Auto-inject bleep sound effects on masked vulgarities")
     p_render.add_argument("--top-header", help="Text for top header banner")
     p_render.add_argument("--banner-color", help="Hex or RGB color for header banner (e.g. '#F57814' or '245,120,20')")
@@ -381,6 +383,8 @@ def main():
                 zoom_window=z_win,
                 punch_cues=p_cues,
                 progress_bar=prog_bar,
+                vibe=getattr(args, "vibe", None),
+                beat_reactive=getattr(args, "beat_reactive", False),
                 inject_emojis=inj_emojis,
                 pacing_mode=pacing_m,
                 sfx_cues=sfx_c,

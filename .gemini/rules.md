@@ -27,7 +27,8 @@ Speech models like Whisper `base` will catastrophically hallucinate on overlappi
 - **Pop Highlight**: Active spoken word pops in Neon Yellow (`&H002EFFFF`) with 115% scale (`\fscx115\fscy115`).
 - **Emoji DirectWrite Fallback**: All emojis wrapped in `{\fnSegoe UI Emoji}`.
 - **Vertical Safe Margins**:
-  - Standard Center / Split: `MarginV: 360` to `450` from bottom.
+  - Bottom Subtitles (Standard Center / Split): `MarginV: 360` to `450` from bottom.
+  - Constant Top Caption (`top_caption`): Place **right above the main gameplay frame/card** (`top_caption_margin_v: 350` to `420` from top on `1080x1920`, or ~40–60px above the gameplay card's top Y coordinate) instead of near the top screen edge (`100`), so it stays cleanly visible below platform top UI overlays.
   - Subtitles must NEVER overlap either the top game video, the center Discord voice card, or the bottom Instagram engagement UI buttons.
 
 ## 4. Censorship Rules

@@ -97,7 +97,7 @@ def build_ass_script(
     pacing_mode: str = "phrases",
     top_caption: str = None,
     top_caption_duration: float = 60.0,
-    top_caption_margin_v: int = 105
+    top_caption_margin_v: int = 380
 ) -> str:
     """
     Build a complete ASS subtitle file with dynamic kinetic animations.

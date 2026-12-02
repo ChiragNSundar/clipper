@@ -68,7 +68,8 @@ Mask vulgarity with **first letter, last letter, and 2–3 stars in between**:
   - Font: `Impact`, Fontsize: 78.
   - BorderStyle: 1, Outline: 8 (pure black outline `&H00000000`), Shadow: 3 (`&H80000000`).
   - Fallback Font: `{\fnSegoe UI Emoji}` for emojis.
-  - Safe Margin: Vertical margin `450px` to `550px` from bottom (well clear of Instagram Reels descriptions, like buttons, and UI controls).
+  - Safe Margin (Bottom Subtitles): Vertical margin `450px` to `550px` from bottom (well clear of Instagram Reels descriptions, like buttons, and UI controls).
+  - Safe Margin (Constant Top Caption): Position lower, **directly above the main gameplay frame/card** (`MarginV: 350` to `420` from top on `1080x1920`, ~40–60px above the gameplay card top edge) so it clears Instagram/YouTube Shorts top UI bars and remains prominently visible.
 
 ---
 

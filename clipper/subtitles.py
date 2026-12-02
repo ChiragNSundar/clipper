@@ -94,11 +94,14 @@ def build_ass_script(
     anim_type: str = "pop",
     highlight_censored: bool = False,
     inject_emojis: bool = False,
-    pacing_mode: str = "phrases"
+    pacing_mode: str = "phrases",
+    top_caption: str = None,
+    top_caption_duration: float = 60.0,
+    top_caption_margin_v: int = 105
 ) -> str:
     """
     Build a complete ASS subtitle file with dynamic kinetic animations.
-    Supports kinetic pop, bounce, screen-shake punchlines, and emoji fallbacks.
+    Supports kinetic pop, bounce, screen-shake punchlines, constant top caption, and emoji fallbacks.
     """
     header = f"""[Script Info]
 Title: Universal Reel Subtitles
@@ -114,6 +117,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 Style: Default,{DEFAULT_FONT},{font_size},{COLOR_WHITE},&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE},{DEFAULT_SHADOW},2,40,40,{margin_v},1
 Style: Punchline,{DEFAULT_FONT},{font_size + 8},{COLOR_YELLOW_POP},&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE + 1},{DEFAULT_SHADOW + 1},2,40,40,{margin_v},1
 Style: Accent,{DEFAULT_FONT},{font_size + 12},&H0014B4FF,&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE + 2},{DEFAULT_SHADOW + 2},2,40,40,{margin_v},1
+Style: TopCaption,{DEFAULT_FONT},{font_size + 8},{COLOR_WHITE},&H000000FF,{COLOR_BLACK_OUTLINE},{COLOR_SHADOW},-1,0,0,0,100,100,0,0,1,{DEFAULT_OUTLINE + 1},{DEFAULT_SHADOW + 1},8,40,40,{top_caption_margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -169,6 +173,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             start_ts = format_timestamp(start)
             end_ts = format_timestamp(end)
             dialogue_lines.append(f"Dialogue: 0,{start_ts},{end_ts},{style_name},,0,0,{margin_v},,{body}")
+
+    if top_caption:
+        top_body = format_emoji_text(top_caption)
+        top_end = format_timestamp(top_caption_duration)
+        dialogue_lines.insert(0, f"Dialogue: 1,0:00:00.00,{top_end},TopCaption,,0,0,{top_caption_margin_v},,{top_body}")
 
     full_content = header + "\n".join(dialogue_lines) + "\n"
     with open(out_path, "w", encoding="utf-8") as f:
